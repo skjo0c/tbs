@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ReservationResponse } from "@tbs/shared";
 import { pino } from "pino";
@@ -14,6 +15,7 @@ import {
   getReservation,
   getStatus,
   hold,
+  holdOnePerUser,
   PAY_VIP,
   postCancel,
   postConfirm,
@@ -163,16 +165,16 @@ test("a parallel cancel and confirm have one winner", async () => {
   const seats = Array.from({ length: 40 }, (_, n) => `A${n + 1}`);
   await insertConcert(db, { vipSeats: seats, generalTickets: 0 });
   const url = await start();
-  const holds = await Promise.all(seats.map((seat) => hold(url, ANA, { seats: [seat] })));
+  const holds = await holdOnePerUser(url, seats);
   provider.onCharge = () => sleep(200);
 
   // Each cancel comes at a slightly different moment around the settling.
   const [paid, cancelled] = await Promise.all([
-    Promise.all(holds.map(({ id }) => postConfirm(url, ANA, id, PAY_VIP))),
+    Promise.all(holds.map(({ id, userId }) => postConfirm(url, userId, id, PAY_VIP))),
     Promise.all(
-      holds.map(async ({ id }, n) => {
+      holds.map(async ({ id, userId }, n) => {
         await sleep(100 + n * 10);
-        return postCancel(url, ANA, id);
+        return postCancel(url, userId, id);
       }),
     ),
   ]);
@@ -180,16 +182,19 @@ test("a parallel cancel and confirm have one winner", async () => {
   const confirmed = paid.map(({ status }) => status === 200);
   // Neither side won every time, or there was no race.
   expect(new Set(confirmed)).toEqual(new Set([true, false]));
-  for (const [n, { id }] of holds.entries()) {
+  for (const [n, { id, userId }] of holds.entries()) {
     const won = confirmed[n];
     const [loser, code] = won
       ? [cancelled[n]!, "ALREADY_CONFIRMED"]
       : [paid[n]!, "RESERVATION_CANCELLED"];
     expect(cancelled[n]!.status).toBe(won ? 409 : 200);
     await readRefusal(loser, 409, code);
-    expect(await getStatus(url, ANA, id)).toBe(won ? "confirmed" : "cancelled");
+    expect(await getStatus(url, userId, id)).toBe(won ? "confirmed" : "cancelled");
     // A confirmed seat is sold, and a cancelled one is on sale.
-    const next = await postHold(url, BEN, { concertId: CONCERT, seats: [seats[n]!] });
+    const next = await postHold(url, randomUUID(), {
+      concertId: CONCERT,
+      seats: [seats[n]!],
+    });
     expect(next.status).toBe(won ? 409 : 201);
   }
   // Every charge either bought its seat or was returned.

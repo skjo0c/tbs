@@ -6,6 +6,7 @@ import type {
 import type { Knex } from "knex";
 import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
+import { lockUserAndConcert } from "./db/sql.ts";
 import { ApiError } from "./errors.ts";
 import type { PaymentProvider } from "./payment-provider.ts";
 import { lockReservation, notHeld, readReservation } from "./reservations.ts";
@@ -35,6 +36,7 @@ interface Attempt {
   id: string;
   userId: string;
   reservationId: string;
+  concertId: string;
   amountCents: number;
 }
 
@@ -137,7 +139,11 @@ async function begin(
 ): Promise<Attempt> {
   // Makes parallel confirms take turns, and wait for one that is settling.
   await trx("reservations").select("id").where({ id: reservationId }).forUpdate();
-  const { status, items, totalCents } = await readReservation(trx, userId, reservationId);
+  const { status, concert, items, totalCents } = await readReservation(
+    trx,
+    userId,
+    reservationId,
+  );
   if (status !== "held") throw notHeld(status);
 
   const inProgress = await trx("payment_attempts")
@@ -163,12 +169,21 @@ async function begin(
       ),
     })
     .returning<{ id: string }[]>("id");
-  return { id: attempt!.id, userId, reservationId, amountCents: totalCents };
+  return {
+    id: attempt!.id,
+    userId,
+    reservationId,
+    concertId: concert.id,
+    amountCents: totalCents,
+  };
 }
 
 /** Confirms the reservation if it is still held, or else makes the charge due a refund. */
 async function settleIn(trx: Knex.Transaction, attempt: Attempt): Promise<Result> {
   const reservation = { id: attempt.reservationId };
+  // As a hold does, and before the tickets. Otherwise, if this one expires before
+  // the commit, a parallel hold would not count it towards the user's limit.
+  await lockUserAndConcert(trx, attempt.userId, attempt.concertId);
   await lockReservation(trx, reservation.id);
 
   const { status } = await readReservation(trx, attempt.userId, reservation.id);

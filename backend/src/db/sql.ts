@@ -26,6 +26,19 @@ export const ticketIsFree = (db: Knex) =>
     )
   )`);
 
+/**
+ * Waits for, then holds until the transaction ends, the lock on one user's
+ * tickets for one concert. Pairs that share a hash only wait for each other.
+ */
+export const lockUserAndConcert = (
+  trx: Knex.Transaction,
+  userId: string,
+  concertId: string,
+) =>
+  trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [
+    `${userId}:${concertId}`,
+  ]);
+
 /** The price of one ticket of a reservation's item: the price paid, if it was. */
 export const itemPrice = (db: Knex) =>
   db.raw<number>("coalesce(reservation_items.price_paid_cents, tiers.price_cents)");

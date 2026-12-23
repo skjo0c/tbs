@@ -96,12 +96,12 @@ function Concert({ concert }: { concert: ConcertResponse }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const hold = useMutation({
-    mutationFn: () => holdTickets(user.id, toHoldRequest(concert.id, selection)),
+    mutationFn: (userId: string) => holdTickets(userId, toHoldRequest(concert.id, selection)),
     // Fail at once when offline, rather than holding tickets on reconnecting.
     networkMode: "always",
   });
   const pressHold = () =>
-    hold.mutate(undefined, {
+    hold.mutate(user.id, {
       onSuccess: (held) => {
         const { id } = held.reservation;
         queryClient.setQueryData(reservationKey(user.id, id), held);
@@ -153,7 +153,8 @@ function Concert({ concert }: { concert: ConcertResponse }) {
             </div>
           )}
         </div>
-        {hold.error && !concert.closed && (
+        {/* Not after switching users, because it can be about what the user has. */}
+        {hold.error && hold.variables === user.id && !concert.closed && (
           <p role="alert">
             {isRefusal(hold.error)
               ? "Your tickets were not held."
