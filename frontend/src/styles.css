@@ -5,7 +5,8 @@ body {
   font-family: system-ui, sans-serif;
 }
 
-.concerts {
+.concerts,
+.bookings {
   padding: 0;
   list-style: none;
 }
@@ -17,6 +18,16 @@ body {
   gap: 0.25rem 1rem;
   padding: 1rem 0;
   border-bottom: 1px solid #ddd;
+}
+
+.bookings > li {
+  padding: 1rem 0;
+  border-bottom: 1px solid #ddd;
+}
+
+.bookings h2 {
+  margin: 0;
+  font-size: 1.25rem;
 }
 
 /* Rows stay whole, so a wide map scrolls sideways. */
@@ -93,7 +104,10 @@ body {
 }
 
 header {
-  text-align: right;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem 1.5rem;
 }
 
 .countdown {

@@ -2,6 +2,7 @@ import type {
   ConcertListResponse,
   ConcertResponse,
   HealthResponse,
+  MyReservationsResponse,
   ReservationResponse,
 } from "@tbs/shared";
 import express, { type Express, type Request } from "express";
@@ -47,6 +48,12 @@ export function createApp({
 
   app.get("/concerts/:id", async (req, res) => {
     res.json((await concerts.get(parseId(req.params.id))) satisfies ConcertResponse);
+  });
+
+  app.get("/me/reservations", async (req, res) => {
+    res.json({
+      reservations: await reservations.listLatest(parseUserId(req)),
+    } satisfies MyReservationsResponse);
   });
 
   app.post("/reservations", async (req, res) => {

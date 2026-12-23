@@ -1,6 +1,6 @@
 import type { ConfirmRequest, PaymentOutcome } from "@tbs/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import {
   ApiError,
@@ -17,6 +17,8 @@ import {
 import { useDemoUser } from "./demo-user.tsx";
 import { formatCountdown, formatDateTime, formatPrice } from "./format.ts";
 import { LoadError } from "./load-error.tsx";
+import { ReservationItems } from "./reservation-items.tsx";
+import { useTicking } from "./use-ticking.ts";
 
 const REFRESH_MS = 15_000;
 
@@ -122,15 +124,7 @@ function Reservation({
           </p>
         )}
       </div>
-      <ul>
-        {items.map(({ tierId, tierName, priceCents, quantity, seats }) => (
-          <li key={tierId}>
-            {quantity} × {tierName}
-            {seats.length > 0 && ` (${seats.join(", ")})`}:{" "}
-            {formatPrice(priceCents * quantity)}
-          </li>
-        ))}
-      </ul>
+      <ReservationItems items={items} />
       <p>
         <strong>
           {status === "confirmed" ? "Total paid" : "Total"}: {formatPrice(totalCents)}
@@ -291,18 +285,4 @@ function PayForm({
       </button>
     </form>
   );
-}
-
-/** Rereads a countdown as it runs, until it reaches zero. */
-function useTicking(readMsLeft: () => number): number {
-  const [, rerender] = useReducer((ticks: number) => ticks + 1, 0);
-  const msLeft = readMsLeft();
-  const over = msLeft === 0;
-  useEffect(() => {
-    if (over) return;
-    // More often than each second, so that no second is skipped.
-    const timer = setInterval(rerender, 250);
-    return () => clearInterval(timer);
-  }, [over]);
-  return msLeft;
 }

@@ -137,6 +137,7 @@ test.each([
       body: JSON.stringify({ concertId: CONCERT, ...general(1) }),
     }),
     await fetch(`${url}/reservations/${randomUUID()}`, { headers }),
+    await fetch(`${url}/me/reservations`, { headers }),
     await fetch(`${url}/reservations/${randomUUID()}/cancel`, { method: "POST", headers }),
   ];
 

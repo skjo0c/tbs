@@ -5,6 +5,7 @@ import type {
   ErrorResponse,
   HoldRequest,
   HoldShortfall,
+  MyReservationsResponse,
   PriceChange,
   ReservationResponse,
 } from "@tbs/shared";
@@ -75,6 +76,8 @@ export const reservationKey = (userId: string, id: string) => [
   id,
 ];
 
+export const myReservationsKey = (userId: string) => ["my-reservations", userId];
+
 export interface TimedReservation {
   reservation: ReservationResponse;
   /** Milliseconds until the hold runs out. Never negative. */
@@ -112,6 +115,14 @@ export const getReservation = async (
       headers: { "X-User-Id": userId },
     }),
   );
+
+export const getMyReservations = async (userId: string, signal: AbortSignal) => {
+  const { reservations } = await request<MyReservationsResponse>("/me/reservations", {
+    signal,
+    headers: { "X-User-Id": userId },
+  });
+  return reservations.map(timed);
+};
 
 const postReservation = async (userId: string, path: string, body?: unknown) =>
   timed(

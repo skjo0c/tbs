@@ -91,6 +91,11 @@ export interface ReservationResponse {
   totalCents: number;
 }
 
+/** `GET /me/reservations`: the user's latest 50, newest first. */
+export interface MyReservationsResponse {
+  reservations: ReservationResponse[];
+}
+
 /** An unseated tier with fewer tickets left than were asked for. */
 export interface ShortTier {
   id: string;
