@@ -79,7 +79,7 @@ export function reconcile(
       next = setQuantity(next, tier.id, tier.available);
       messages.push(
         tier.available === 0
-          ? `${tier.name} just sold out, so your tickets there were removed.`
+          ? `${tier.name} has none left, so your quantity was set to 0.`
           : `Only ${tier.available} left in ${tier.name}, so your quantity was reduced.`,
       );
     }

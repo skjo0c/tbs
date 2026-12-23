@@ -44,7 +44,8 @@ function ConcertLoader({ id }: { id: string }) {
   if (query.data) {
     return (
       <>
-        {query.isError && (
+        {/* From the first failure, without waiting for the retries, or when offline. */}
+        {(query.failureCount > 0 || query.isPaused) && (
           <p role="alert">Could not refresh. Availability may be out of date.</p>
         )}
         <Concert key={query.data.id} concert={query.data} />
@@ -84,8 +85,8 @@ function Concert({ concert }: { concert: ConcertResponse }) {
       </p>
       {concert.closed && (
         <p className="notice">
-          <strong>Closed.</strong> This concert has started, so tickets can no
-          longer be booked.
+          <strong>Closed.</strong> This concert has started, so its tickets can
+          no longer be reserved.
         </p>
       )}
       {concert.tiers.map((tier) => (
@@ -131,8 +132,8 @@ function TierSection({ tier, closed, selection, onChange }: TierSectionProps) {
     <section>
       <h2>{tier.name}</h2>
       <p>
-        {formatPrice(tier.priceCents)} each,{" "}
-        {tier.available === 0 ? "sold out" : `${tier.available} available`}
+        {formatPrice(tier.priceCents)} each
+        {!closed && `, ${tier.available === 0 ? "none" : tier.available} available`}
       </p>
       {!closed && (
         <TierChoice tier={tier} selection={selection} onChange={onChange} />
@@ -202,9 +203,9 @@ function SelectionSummary({
         </p>
       ))}
       <p>
-        <strong>Total: {formatPrice(totalCents(tiers, selection))}</strong>
+        <strong>Total: {formatPrice(totalCents(tiers, selection))}</strong>{" "}
+        Selecting tickets does not reserve them.
       </p>
-      <p>Selecting tickets does not reserve them.</p>
     </section>
   );
 }

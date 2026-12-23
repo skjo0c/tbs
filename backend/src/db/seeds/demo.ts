@@ -73,10 +73,8 @@ async function seedTickets(trx: Knex.Transaction, concertId: string) {
         .ignore();
       continue;
     }
-    const [existing] = await trx("tickets")
-      .where({ tier_id: tier.id })
-      .count({ count: "*" });
-    const missing = quantity - Number(existing?.count);
+    const existing = await trx("tickets").where({ tier_id: tier.id }).select("id");
+    const missing = quantity - existing.length;
     if (missing > 0) {
       await trx("tickets").insert(Array.from({ length: missing }, () => ticket));
     }
