@@ -1,9 +1,11 @@
 import type {
   ConcertListResponse,
   ConcertResponse,
+  ConfirmRequest,
   ErrorResponse,
   HoldRequest,
   HoldShortfall,
+  PriceChange,
   ReservationResponse,
 } from "@tbs/shared";
 
@@ -48,6 +50,12 @@ export function shortfallOf(error: Error): HoldShortfall | null {
     (error.code === "SEATS_UNAVAILABLE" || error.code === "INSUFFICIENT_INVENTORY");
   return isShortfall ? (error.details as HoldShortfall) : null;
 }
+
+/** The new total, if the error is that the price changed. */
+export const newTotalOf = (error: Error): number | null =>
+  error instanceof ApiError && error.code === "PRICE_CHANGED"
+    ? (error.details as PriceChange).totalCents
+    : null;
 
 function isErrorResponse(body: unknown): body is ErrorResponse {
   return typeof body === "object" && body !== null && "error" in body;
@@ -105,11 +113,17 @@ export const getReservation = async (
     }),
   );
 
-export const holdTickets = async (userId: string, hold: HoldRequest) =>
+const postReservation = async (userId: string, path: string, body: unknown) =>
   timed(
-    await request<ReservationResponse>("/reservations", {
+    await request<ReservationResponse>(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-User-Id": userId },
-      body: JSON.stringify(hold),
+      body: JSON.stringify(body),
     }),
   );
+
+export const holdTickets = (userId: string, hold: HoldRequest) =>
+  postReservation(userId, "/reservations", hold);
+
+export const payForHold = (userId: string, id: string, payment: ConfirmRequest) =>
+  postReservation(userId, `/reservations/${encodeURIComponent(id)}/confirm`, payment);

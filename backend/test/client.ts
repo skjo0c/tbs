@@ -1,0 +1,61 @@
+import type {
+  ConcertResponse,
+  ConfirmRequest,
+  HoldRequest,
+  ReservationResponse,
+} from "@tbs/shared";
+import { expect } from "vitest";
+import { CONCERT, GENERAL } from "./inventory.ts";
+
+export const ANA = "a0000000-0000-4000-8000-000000000001";
+export const BEN = "b0000000-0000-4000-8000-000000000002";
+
+export const postHold = (url: string, userId: string, body: unknown) =>
+  fetch(`${url}/reservations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-User-Id": userId },
+    body: JSON.stringify(body),
+  });
+
+export const getReservation = (url: string, userId: string, id: string) =>
+  fetch(`${url}/reservations/${id}`, { headers: { "X-User-Id": userId } });
+
+export async function read<T>(response: Response, status: number): Promise<T> {
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(status);
+  return body as T;
+}
+
+export const hold = async (
+  url: string,
+  userId: string,
+  request: Omit<HoldRequest, "concertId">,
+) =>
+  read<ReservationResponse>(
+    await postHold(url, userId, { concertId: CONCERT, ...request }),
+    201,
+  );
+
+export const general = (quantity: number) => ({
+  quantities: [{ tierId: GENERAL, quantity }],
+});
+
+export async function availability(url: string) {
+  const { tiers } = await read<ConcertResponse>(
+    await fetch(`${url}/concerts/${CONCERT}`),
+    200,
+  );
+  return Object.fromEntries(tiers.map(({ name, available }) => [name, available]));
+}
+
+export const postConfirm = (
+  url: string,
+  userId: string,
+  id: string,
+  body: ConfirmRequest,
+) =>
+  fetch(`${url}/reservations/${id}/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-User-Id": userId },
+    body: JSON.stringify(body),
+  });

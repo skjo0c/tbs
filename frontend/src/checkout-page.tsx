@@ -1,9 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useReducer } from "react";
+import type { ConfirmRequest, PaymentOutcome } from "@tbs/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useReducer, useState } from "react";
 import { Link, useParams } from "react-router";
 import {
+  ApiError,
   getReservation,
   isBadLink,
+  isRefusal,
+  newTotalOf,
+  payForHold,
   reservationKey,
   retryUnlessBadLink,
   type TimedReservation,
@@ -63,12 +68,16 @@ function ReservationLoader({ id }: { id: string }) {
 }
 
 function Reservation({
-  reservation: { status, concert, items, totalCents },
+  reservation: { id, status, concert, items, totalCents },
   msLeft: readMsLeft,
 }: TimedReservation) {
   const msLeft = useTicking(readMsLeft);
   const held = status === "held" && msLeft > 0;
-  const expired = status === "expired" || (status === "held" && !held);
+  // Not yet known to be expired: it may have been paid for in time.
+  const timeUp = status === "held" && !held;
+  const { payment, pay } = usePayment(id);
+  const paying = payment.isPending;
+  useRefreshWhen(id, timeUp);
   return (
     <>
       <h1>{held ? "Your tickets are held" : "Your reservation"}</h1>
@@ -86,13 +95,23 @@ function Reservation({
       )}
       {/* Always present, so that screen readers announce what appears in it. */}
       <div role="status">
-        {expired && (
+        {paying && !held && status !== "confirmed" && (
           <p className="notice">
-            <strong>Expired.</strong> The five minutes ran out, so these tickets
-            are no longer yours. You were not charged.
+            The five minutes ran out during your payment. Waiting for its result…
           </p>
         )}
-        {status === "confirmed" && <p>This reservation is confirmed.</p>}
+        {timeUp && !paying && (
+          <p className="notice">
+            The five minutes ran out. Checking your reservation…
+          </p>
+        )}
+        {status === "expired" && !paying && (
+          <p className="notice">
+            <strong>Expired.</strong> The five minutes ran out, so these tickets
+            are no longer yours. Any charge for them is refunded.
+          </p>
+        )}
+        {status === "confirmed" && <p>Paid. These tickets are yours.</p>}
         {status === "cancelled" && (
           <p>This reservation was cancelled. You were not charged.</p>
         )}
@@ -107,9 +126,119 @@ function Reservation({
         ))}
       </ul>
       <p>
-        <strong>Total: {formatPrice(totalCents)}</strong>
+        <strong>
+          {status === "confirmed" ? "Total paid" : "Total"}: {formatPrice(totalCents)}
+        </strong>
       </p>
+      {held && payment.error && (
+        <p role="alert">{describePaymentError(payment.error)}</p>
+      )}
+      {(held || (paying && status !== "confirmed")) && (
+        <PayForm
+          totalCents={totalCents}
+          paying={paying}
+          onPay={(outcome) => pay({ totalCents, outcome })}
+        />
+      )}
     </>
+  );
+}
+
+function useRefreshWhen(id: string, needed: boolean) {
+  const user = useDemoUser();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!needed) return;
+    void queryClient.invalidateQueries({ queryKey: reservationKey(user.id, id) });
+  }, [needed, queryClient, user.id, id]);
+}
+
+/** Pays, and keeps the page's copy of the reservation up to date with the result. */
+function usePayment(id: string) {
+  const user = useDemoUser();
+  const queryClient = useQueryClient();
+  const queryKey = reservationKey(user.id, id);
+  const payment = useMutation({
+    mutationFn: (request: ConfirmRequest) => payForHold(user.id, id, request),
+    // Fail at once when offline, rather than paying on reconnecting.
+    networkMode: "always",
+    // Awaited, so that the page is up to date before the payment stops pending.
+    onSuccess: async (paid) => {
+      // A refresh sent before the payment would put the hold back.
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, paid);
+    },
+    onError: async (error) => {
+      await queryClient.cancelQueries({ queryKey });
+      const totalCents = newTotalOf(error);
+      if (totalCents !== null) {
+        // Shown even if the refresh, which also brings each price, fails.
+        queryClient.setQueryData<TimedReservation>(
+          queryKey,
+          (current) =>
+            current && {
+              ...current,
+              reservation: { ...current.reservation, totalCents },
+            },
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+  return { payment, pay: payment.mutate };
+}
+
+/** For a payment that failed while the tickets are still held. */
+function describePaymentError(error: Error): string {
+  const code = error instanceof ApiError ? error.code : null;
+  if (code === "PRICE_CHANGED") {
+    return "The price changed, so you were not charged. Check the new total before you pay.";
+  }
+  if (code === "PAYMENT_DECLINED") {
+    return "Your payment was declined. Your tickets are still held, so you can try again.";
+  }
+  if (code === "PAYMENT_TIMEOUT") {
+    return `${error.message}. Your tickets are still held, so you can try again.`;
+  }
+  if (isRefusal(error)) return `${error.message}.`;
+  return `There was no clear answer, so you may or may not have paid. ${error.message}.`;
+}
+
+function PayForm({
+  totalCents,
+  paying,
+  onPay,
+}: {
+  totalCents: number;
+  paying: boolean;
+  onPay: (outcome: PaymentOutcome | undefined) => void;
+}) {
+  const [outcome, setOutcome] = useState<PaymentOutcome | "">("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onPay(outcome || undefined);
+      }}
+    >
+      <p>
+        <label>
+          Simulated payment{" "}
+          <select
+            value={outcome}
+            disabled={paying}
+            onChange={({ target }) => setOutcome(target.value as PaymentOutcome | "")}
+          >
+            <option value="">Leave it to chance</option>
+            <option value="success">Succeeds</option>
+            <option value="decline">Is declined</option>
+          </select>
+        </label>
+      </p>
+      <button type="submit" disabled={paying}>
+        {paying ? "Paying…" : `Pay ${formatPrice(totalCents)}`}
+      </button>
+    </form>
   );
 }
 

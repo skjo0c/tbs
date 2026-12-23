@@ -67,14 +67,17 @@ export type ReservationStatus = "held" | "confirmed" | "cancelled" | "expired";
 export interface ReservationItem {
   tierId: string;
   tierName: string;
-  /** The tier's current price. */
+  /** The tier's current price or, once confirmed, the price paid. */
   priceCents: number;
   quantity: number;
   /** Labels in seat order. Empty for an unseated tier. */
   seats: string[];
 }
 
-/** `POST /reservations` and `GET /reservations/:id`. Items are dearest first. */
+/**
+ * `POST /reservations`, `GET /reservations/:id` and
+ * `POST /reservations/:id/confirm`. Items are dearest first.
+ */
 export interface ReservationResponse {
   id: string;
   /** Expired as soon as a hold's time is up. */
@@ -104,4 +107,21 @@ export interface HoldShortfall {
   /** Labels of the chosen seats that are taken, in seat order. */
   seats: string[];
   tiers: ShortTier[];
+}
+
+/** How the simulated payment should end. */
+export type PaymentOutcome = "success" | "decline";
+
+/** The body of `POST /reservations/:id/confirm`. */
+export interface ConfirmRequest {
+  /** The total the user was shown. No other amount is ever charged. */
+  totalCents: number;
+  /** Left to chance if absent. */
+  outcome?: PaymentOutcome | undefined;
+}
+
+/** The `details` of a `PRICE_CHANGED` error. */
+export interface PriceChange {
+  /** The new total. */
+  totalCents: number;
 }
