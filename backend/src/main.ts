@@ -4,6 +4,8 @@ import { createConcerts } from "./concerts.ts";
 import { loadServerConfig } from "./config.ts";
 import { createDatabase } from "./db/database.ts";
 import { createHealth } from "./health.ts";
+import { createSimulatedProvider } from "./payment-provider.ts";
+import { createPayments } from "./payments.ts";
 import { createReservations } from "./reservations.ts";
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
@@ -23,6 +25,11 @@ const app = createApp({
     availabilityCacheMs: config.AVAILABILITY_CACHE_MS,
   }),
   reservations: createReservations({ db }),
+  payments: createPayments({
+    db,
+    provider: createSimulatedProvider({ declineRate: config.PAYMENT_DECLINE_RATE }),
+    logger,
+  }),
 });
 
 const server = app.listen(config.PORT, (error) => {

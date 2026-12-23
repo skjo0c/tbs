@@ -11,6 +11,7 @@ import type { Concerts } from "./concerts.ts";
 import { errorHandler, invalidRequest, unknownRouteHandler } from "./errors.ts";
 import type { Health } from "./health.ts";
 import { logRequests } from "./request-log.ts";
+import type { Payments } from "./payments.ts";
 import type { Reservations } from "./reservations.ts";
 
 export interface AppDependencies {
@@ -18,6 +19,7 @@ export interface AppDependencies {
   health: Health;
   concerts: Concerts;
   reservations: Reservations;
+  payments: Payments;
 }
 
 export function createApp({
@@ -25,6 +27,7 @@ export function createApp({
   health,
   concerts,
   reservations,
+  payments,
 }: AppDependencies): Express {
   const app = express();
   app.disable("x-powered-by");
@@ -59,6 +62,13 @@ export function createApp({
     );
   });
 
+  app.post("/reservations/:id/confirm", async (req, res) => {
+    const userId = parseUserId(req);
+    const id = parseId(req.params.id);
+    const reservation = await payments.confirm(userId, id, parseConfirmRequest(req.body));
+    res.json(reservation satisfies ReservationResponse);
+  });
+
   app.use(unknownRouteHandler);
   app.use(errorHandler);
 
@@ -87,6 +97,11 @@ const holdRequest = z
     message: "Choose at least one ticket",
   });
 
+const confirmRequest = z.object({
+  totalCents: z.int().nonnegative(),
+  outcome: z.enum(["success", "decline"]).optional(),
+});
+
 const parseId = (value: string) => parse(uuid, value, "The ID must be a UUID");
 
 /** Identifies the user, but proves nothing: there is no login. */
@@ -94,6 +109,8 @@ const parseUserId = (req: Request) =>
   parse(uuid, req.get("X-User-Id"), "The X-User-Id header must be a UUID");
 
 const parseHoldRequest = (body: unknown) => parse(holdRequest, body);
+
+const parseConfirmRequest = (body: unknown) => parse(confirmRequest, body);
 
 function parse<T extends z.ZodType>(
   schema: T,

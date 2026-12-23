@@ -7,7 +7,7 @@ import type {
 import type { Knex } from "knex";
 import { concertNotFound, toSummary } from "./concerts.ts";
 import type { Database } from "./db/database.ts";
-import { clockTime, secondsFromNow, ticketIsFree } from "./db/sql.ts";
+import { clockTime, itemPrice, secondsFromNow, ticketIsFree } from "./db/sql.ts";
 import { ApiError, invalidRequest } from "./errors.ts";
 import { compareSeatLabels } from "./seat-order.ts";
 
@@ -208,7 +208,8 @@ async function save(
   return id;
 }
 
-async function readReservation(
+/** Rejects with a 404 if there is none, or it is another user's. */
+export async function readReservation(
   db: Knex,
   userId: string,
   id: string,
@@ -229,7 +230,8 @@ async function readReservation(
 
   const items: ItemRow[] = await db("reservation_items")
     .join("tiers", "tiers.id", "reservation_items.tier_id")
-    .select("tier_id", "price_cents", "quantity", "seat_labels", {
+    .select("tier_id", "quantity", "seat_labels", {
+      price_cents: itemPrice(db),
       tier_name: "tiers.name",
     })
     .where({ reservation_id: id })

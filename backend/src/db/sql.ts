@@ -26,6 +26,10 @@ export const ticketIsFree = (db: Knex) =>
     )
   )`);
 
+/** The price of one ticket of a reservation's item: the price paid, if it was. */
+export const itemPrice = (db: Knex) =>
+  db.raw<number>("coalesce(reservation_items.price_paid_cents, tiers.price_cents)");
+
 /** The actual time, even late in a transaction, where `now()` is its start. */
 export const clockTime = (db: Knex) => db.raw<Date>("clock_timestamp()");
 

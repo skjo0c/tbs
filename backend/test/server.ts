@@ -21,6 +21,11 @@ const defaults: AppDependencies = {
       throw new Error("No reservations were passed to serve()");
     },
   },
+  payments: {
+    confirm: async () => {
+      throw new Error("No payments were passed to serve()");
+    },
+  },
 };
 
 /** Serves an app on a free port until the test ends, and returns its base URL. */

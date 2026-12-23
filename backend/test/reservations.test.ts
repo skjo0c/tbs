@@ -1,14 +1,19 @@
 import { randomUUID } from "node:crypto";
-import type {
-  ConcertResponse,
-  ErrorResponse,
-  HoldRequest,
-  ReservationResponse,
-} from "@tbs/shared";
+import type { ErrorResponse, ReservationResponse } from "@tbs/shared";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createConcerts } from "../src/concerts.ts";
 import type { Database } from "../src/db/database.ts";
 import { createReservations } from "../src/reservations.ts";
+import {
+  ANA,
+  availability,
+  BEN,
+  general,
+  getReservation,
+  hold,
+  postHold,
+  read,
+} from "./client.ts";
 import { createTestDatabase } from "./database.ts";
 import { CONCERT, GENERAL, insertConcert, VIP } from "./inventory.ts";
 import { serve } from "./server.ts";
@@ -16,8 +21,6 @@ import { serve } from "./server.ts";
 const OTHER_CONCERT = "5ad125db-a9fa-4c51-ac51-bcad5f80cd15";
 const OTHER_TIER = "6be236ec-ba0b-4d62-bd62-cdbe6091de16";
 const FIVE_MINUTES = 5 * 60_000;
-const ANA = "a0000000-0000-4000-8000-000000000001";
-const BEN = "b0000000-0000-4000-8000-000000000002";
 
 let db: Database;
 beforeAll(() => {
@@ -50,44 +53,6 @@ const start = () =>
     concerts: createConcerts({ db, availabilityCacheMs: 0 }),
     reservations: createReservations({ db }),
   });
-
-const postHold = (url: string, userId: string, body: unknown) =>
-  fetch(`${url}/reservations`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-User-Id": userId },
-    body: JSON.stringify(body),
-  });
-
-const getReservation = (url: string, userId: string, id: string) =>
-  fetch(`${url}/reservations/${id}`, { headers: { "X-User-Id": userId } });
-
-async function read<T>(response: Response, status: number): Promise<T> {
-  const body = await response.json();
-  expect(response.status, JSON.stringify(body)).toBe(status);
-  return body as T;
-}
-
-const hold = async (
-  url: string,
-  userId: string,
-  request: Omit<HoldRequest, "concertId">,
-) =>
-  read<ReservationResponse>(
-    await postHold(url, userId, { concertId: CONCERT, ...request }),
-    201,
-  );
-
-const general = (quantity: number) => ({
-  quantities: [{ tierId: GENERAL, quantity }],
-});
-
-async function availability(url: string) {
-  const { tiers } = await read<ConcertResponse>(
-    await fetch(`${url}/concerts/${CONCERT}`),
-    200,
-  );
-  return Object.fromEntries(tiers.map(({ name, available }) => [name, available]));
-}
 
 const expire = (reservationId: string) =>
   db("reservations")
@@ -304,21 +269,6 @@ test("a hold is expired once its time is up, and its tickets can be claimed at o
       { tierId: GENERAL, quantity: 4, seats: [] },
     ],
   });
-});
-
-test("a sold ticket cannot be claimed, even after its hold's time has passed", async () => {
-  await insertConcert(db);
-  const url = await start();
-  const { id } = await hold(url, ANA, { seats: ["A1"] });
-  await db("tickets").where({ reservation_id: id }).update({ status: "sold" });
-  await db("reservations").where({ id }).update({ status: "confirmed" });
-  await expire(id);
-
-  expect(await availability(url)).toMatchObject({ VIP: 2 });
-  await read(await postHold(url, BEN, { concertId: CONCERT, seats: ["A1"] }), 409);
-  expect(
-    await read<ReservationResponse>(await getReservation(url, ANA, id), 200),
-  ).toMatchObject({ status: "confirmed" });
 });
 
 test("a seat that another request is claiming fails fast", async () => {
