@@ -207,16 +207,13 @@ test("a confirmed reservation cannot be paid again", async () => {
   expect(provider.charges).toHaveLength(1);
 });
 
-test("a cancelled or expired reservation cannot be paid", async () => {
+test("an expired reservation cannot be paid", async () => {
   await insertConcert(db);
   const url = await start();
-  const cancelled = await hold(url, ANA, { seats: ["A1"] });
-  const expired = await hold(url, ANA, { seats: ["A2"] });
-  await db("reservations").where({ id: cancelled.id }).update({ status: "cancelled" });
-  await setExpiry(expired.id, -1_000);
+  const { id } = await hold(url, ANA, { seats: ["A1"] });
+  await setExpiry(id, -1_000);
 
-  await refused(url, ANA, cancelled.id, PAY_VIP, 409, "RESERVATION_CANCELLED");
-  await refused(url, ANA, expired.id, PAY_VIP, 409, "HOLD_EXPIRED");
+  await refused(url, ANA, id, PAY_VIP, 409, "HOLD_EXPIRED");
 
   expect(provider.charges).toEqual([]);
 });

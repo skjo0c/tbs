@@ -59,3 +59,9 @@ export const postConfirm = (
     headers: { "Content-Type": "application/json", "X-User-Id": userId },
     body: JSON.stringify(body),
   });
+
+export const postCancel = (url: string, userId: string, id: string) =>
+  fetch(`${url}/reservations/${id}/cancel`, {
+    method: "POST",
+    headers: { "X-User-Id": userId },
+  });

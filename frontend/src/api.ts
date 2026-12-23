@@ -113,7 +113,7 @@ export const getReservation = async (
     }),
   );
 
-const postReservation = async (userId: string, path: string, body: unknown) =>
+const postReservation = async (userId: string, path: string, body?: unknown) =>
   timed(
     await request<ReservationResponse>(path, {
       method: "POST",
@@ -127,3 +127,6 @@ export const holdTickets = (userId: string, hold: HoldRequest) =>
 
 export const payForHold = (userId: string, id: string, payment: ConfirmRequest) =>
   postReservation(userId, `/reservations/${encodeURIComponent(id)}/confirm`, payment);
+
+export const cancelHold = (userId: string, id: string) =>
+  postReservation(userId, `/reservations/${encodeURIComponent(id)}/cancel`);

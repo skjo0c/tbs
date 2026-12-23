@@ -69,6 +69,16 @@ export function createApp({
     res.json(reservation satisfies ReservationResponse);
   });
 
+  app.post("/reservations/:id/cancel", async (req, res) => {
+    const userId = parseUserId(req);
+    res.json(
+      (await reservations.cancel(
+        userId,
+        parseId(req.params.id),
+      )) satisfies ReservationResponse,
+    );
+  });
+
   app.use(unknownRouteHandler);
   app.use(errorHandler);
 

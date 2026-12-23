@@ -2,14 +2,13 @@ import type {
   ConfirmRequest,
   PriceChange,
   ReservationResponse,
-  ReservationStatus,
 } from "@tbs/shared";
 import type { Knex } from "knex";
 import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
 import { ApiError } from "./errors.ts";
 import type { PaymentProvider } from "./payment-provider.ts";
-import { readReservation } from "./reservations.ts";
+import { lockReservation, notHeld, readReservation } from "./reservations.ts";
 
 export interface Payments {
   /**
@@ -111,10 +110,20 @@ export function createPayments({
       const { confirmed, reservation } = await settle(attempt);
       if (confirmed) return reservation;
       await refund(attempt.id);
-      throw refusal(
-        reservation.status,
-        "The five minutes ran out during the payment, so your charge is being refunded",
-      );
+      if (reservation.status === "held") {
+        // Something else gave up on this attempt while it was being charged.
+        throw new ApiError(
+          504,
+          "PAYMENT_TIMEOUT",
+          "The payment took too long, so your charge is being refunded",
+        );
+      }
+      throw notHeld(reservation.status, {
+        expired:
+          "The five minutes ran out during the payment, so your charge is being refunded",
+        cancelled:
+          "This reservation was cancelled during the payment, so your charge is being refunded",
+      });
     },
   };
 }
@@ -129,7 +138,7 @@ async function begin(
   // Makes parallel confirms take turns, and wait for one that is settling.
   await trx("reservations").select("id").where({ id: reservationId }).forUpdate();
   const { status, items, totalCents } = await readReservation(trx, userId, reservationId);
-  if (status !== "held") throw refusal(status, "The five minutes ran out");
+  if (status !== "held") throw notHeld(status);
 
   const inProgress = await trx("payment_attempts")
     .select("id")
@@ -160,14 +169,7 @@ async function begin(
 /** Confirms the reservation if it is still held, or else makes the charge due a refund. */
 async function settleIn(trx: Knex.Transaction, attempt: Attempt): Promise<Result> {
   const reservation = { id: attempt.reservationId };
-  // Locked before the expiry is checked, so that no other hold can claim them
-  // between the check and the commit. Always in one order, to avoid deadlocks.
-  await trx("tickets")
-    .select("id")
-    .where({ reservation_id: reservation.id })
-    .orderBy("id")
-    .forUpdate();
-  await trx("reservations").select("id").where(reservation).forUpdate();
+  await lockReservation(trx, reservation.id);
 
   const { status } = await readReservation(trx, attempt.userId, reservation.id);
   if (status !== "held") {
@@ -219,25 +221,6 @@ async function finish(db: Knex, attemptId: string, state: AttemptState): Promise
     .where({ id: attemptId, state: "in_progress" })
     .update({ state });
   return changed === 1;
-}
-
-/** Why a reservation in this state cannot be confirmed. */
-function refusal(status: ReservationStatus, expiredMessage: string): ApiError {
-  switch (status) {
-    case "expired":
-      return new ApiError(409, "HOLD_EXPIRED", expiredMessage);
-    case "confirmed":
-      return new ApiError(409, "ALREADY_CONFIRMED", "This reservation is already paid for");
-    case "cancelled":
-      return new ApiError(409, "RESERVATION_CANCELLED", "This reservation was cancelled");
-    case "held":
-      // Something else gave up on this attempt while it was being charged.
-      return new ApiError(
-        504,
-        "PAYMENT_TIMEOUT",
-        "The payment took too long, so your charge is being refunded",
-      );
-  }
 }
 
 class TimeoutError extends Error {}
