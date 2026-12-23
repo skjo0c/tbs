@@ -15,7 +15,7 @@ npm run db:seed
 npm run dev
 ```
 
-Open <http://localhost:5174>. It lists the upcoming concerts. The API is on port 3001, and
+Open <http://localhost:5174>. It lists the upcoming concerts; open one to see its seats. The API is on port 3001, and
 <http://localhost:3001/health> shows whether it can reach the database.
 
 ## Commands

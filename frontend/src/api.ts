@@ -1,4 +1,8 @@
-import type { ConcertListResponse, ErrorResponse } from "@tbs/shared";
+import type {
+  ConcertListResponse,
+  ConcertResponse,
+  ErrorResponse,
+} from "@tbs/shared";
 
 /** An error response from the API. */
 export class ApiError extends Error {
@@ -29,3 +33,6 @@ function isErrorResponse(body: unknown): body is ErrorResponse {
 
 export const getConcerts = (signal: AbortSignal) =>
   get<ConcertListResponse>("/concerts", signal);
+
+export const getConcert = (id: string, signal: AbortSignal) =>
+  get<ConcertResponse>(`/concerts/${encodeURIComponent(id)}`, signal);

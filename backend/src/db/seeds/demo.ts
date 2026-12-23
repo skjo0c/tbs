@@ -15,9 +15,19 @@ const concerts = [
 ];
 
 const tiers = [
-  { name: "VIP", price_cents: 10_000, seated: true },
-  { name: "Front Row", price_cents: 5_000, seated: true },
-  { name: "General Admission", price_cents: 1_000, seated: false },
+  {
+    name: "VIP",
+    price_cents: 10_000,
+    seated: true,
+    seatLabels: labelSeats("ABCDE", 20),
+  },
+  {
+    name: "Front Row",
+    price_cents: 5_000,
+    seated: true,
+    seatLabels: labelSeats("FGHIJKLMNO", 50),
+  },
+  { name: "General Admission", price_cents: 1_000, seated: false, quantity: 5_000 },
 ];
 
 /** Adds whatever is missing and changes nothing that is already there. */
@@ -36,12 +46,46 @@ export async function seed(knex: Knex): Promise<void> {
     await trx("tiers")
       .insert(
         concerts.flatMap(({ id }) =>
-          tiers.map((tier) => ({ concert_id: id, ...tier })),
+          tiers.map(({ name, price_cents, seated }) => ({
+            concert_id: id,
+            name,
+            price_cents,
+            seated,
+          })),
         ),
       )
       .onConflict(["concert_id", "name"])
       .ignore();
+    for (const { id } of concerts) await seedTickets(trx, id);
   });
+}
+
+async function seedTickets(trx: Knex.Transaction, concertId: string) {
+  for (const { name, seatLabels, quantity = 0 } of tiers) {
+    const tier = await trx("tiers")
+      .where({ concert_id: concertId, name })
+      .first("id");
+    const ticket = { concert_id: concertId, tier_id: tier.id };
+    if (seatLabels) {
+      await trx("tickets")
+        .insert(seatLabels.map((seat_label) => ({ ...ticket, seat_label })))
+        .onConflict(["concert_id", "seat_label"])
+        .ignore();
+      continue;
+    }
+    const existing = await trx("tickets").where({ tier_id: tier.id }).select("id");
+    const missing = quantity - existing.length;
+    if (missing > 0) {
+      await trx("tickets").insert(Array.from({ length: missing }, () => ticket));
+    }
+  }
+}
+
+/** Every seat of the given rows: A1, A2 and so on. */
+function labelSeats(rows: string, seatsPerRow: number): string[] {
+  return [...rows].flatMap((row) =>
+    Array.from({ length: seatsPerRow }, (_, index) => `${row}${index + 1}`),
+  );
 }
 
 function onTheHour(daysAhead: number): Date {

@@ -1,4 +1,4 @@
-import type { ConcertListResponse } from "@tbs/shared";
+import type { ConcertListResponse, ConcertResponse } from "@tbs/shared";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createConcerts } from "../src/concerts.ts";
 import type { Database } from "../src/db/database.ts";
@@ -18,7 +18,7 @@ afterAll(() => db.destroy());
 const fromNow = (ms: number) => new Date(Date.now() + ms);
 
 async function getConcerts(): Promise<ConcertListResponse> {
-  const url = await serve({ concerts: createConcerts({ db }) });
+  const url = await serve({ concerts: createConcerts({ db, availabilityCacheMs: 0 }) });
   const response = await fetch(`${url}/concerts`);
   expect(response.status).toBe(200);
   return (await response.json()) as ConcertListResponse;
@@ -67,4 +67,34 @@ test("seeding twice leaves two concerts, 30 and 60 days ahead", async () => {
     Math.round((Date.parse(startsAt) - Date.now()) / DAY),
   );
   expect(daysAhead).toEqual([30, 60]);
+});
+
+test("seeding twice gives each concert its three tiers and their tickets", async () => {
+  await db.seed.run();
+  await db.seed.run();
+  const { concerts } = await getConcerts();
+  const url = await serve({
+    concerts: createConcerts({ db, availabilityCacheMs: 0 }),
+  });
+
+  for (const { id } of concerts) {
+    const response = await fetch(`${url}/concerts/${id}`);
+    const { tiers } = (await response.json()) as ConcertResponse;
+    const summary = tiers.map((tier) => {
+      const labels = tier.seated ? tier.seats.map(({ label }) => label) : [];
+      return [
+        tier.name,
+        tier.priceCents,
+        tier.available,
+        labels.length,
+        labels[0],
+        labels.at(-1),
+      ];
+    });
+    expect(summary).toEqual([
+      ["VIP", 10_000, 100, 100, "A1", "E20"],
+      ["Front Row", 5_000, 500, 500, "F1", "O50"],
+      ["General Admission", 1_000, 5_000, 0, undefined, undefined],
+    ]);
+  }
 });

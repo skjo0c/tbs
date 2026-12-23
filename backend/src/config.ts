@@ -12,6 +12,7 @@ const databaseSchema = z.object({
 });
 
 const serverSchema = databaseSchema.extend({
+  AVAILABILITY_CACHE_MS: z.coerce.number().int().min(0).default(1_000),
   PORT: z.coerce.number().int().min(0).max(65535).default(3001),
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
