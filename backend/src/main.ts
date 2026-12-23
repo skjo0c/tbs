@@ -35,7 +35,11 @@ async function shutdown(signal: string) {
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS).unref();
 
+  // close() drops only the connections idle right now. Without this, one kept
+  // alive by a client would delay shutdown and could go on sending requests.
+  const closeIdle = setInterval(() => server.closeIdleConnections(), 50);
   await new Promise((resolve) => server.close(resolve));
+  clearInterval(closeIdle);
   await db.destroy();
   logger.info("shut down");
 }

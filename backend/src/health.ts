@@ -1,8 +1,7 @@
 import type { Database } from "./db/database.ts";
-import { ping } from "./db/sql.ts";
 import { ApiError } from "./errors.ts";
 
-const TIMEOUT_MS = 2_000;
+const QUERY_TIMEOUT_MS = 2_000;
 
 export interface Health {
   /** Rejects with a 503 if the database does not answer. */
@@ -13,7 +12,7 @@ export function createHealth({ db }: { db: Database }): Health {
   return {
     async check() {
       try {
-        await ping(db, TIMEOUT_MS);
+        await db.select(1).timeout(QUERY_TIMEOUT_MS);
       } catch (cause) {
         throw new ApiError(
           503,
