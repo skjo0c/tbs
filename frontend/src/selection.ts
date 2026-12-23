@@ -1,4 +1,4 @@
-import type { ConcertResponse, Tier } from "@tbs/shared";
+import type { ConcertResponse, HoldRequest, HoldShortfall, Tier } from "@tbs/shared";
 
 /** Across all of a concert's tiers together. */
 export const MAX_TICKETS_PER_CONCERT = 10;
@@ -57,33 +57,58 @@ export const totalCents = (tiers: Tier[], selection: Selection) =>
     0,
   );
 
-/**
- * Drops whatever can no longer be chosen, with a message about each loss. A
- * closed concert loses everything, and its page already says why.
- */
-export function reconcile(
-  selection: Selection,
-  { closed, tiers }: ConcertResponse,
-): { selection: Selection; messages: string[] } {
-  if (closed) return { selection: emptySelection, messages: [] };
+export const toHoldRequest = (
+  concertId: string,
+  { seats, quantities }: Selection,
+): HoldRequest => ({
+  concertId,
+  seats,
+  quantities: Object.entries(quantities)
+    .filter(([, quantity]) => quantity > 0)
+    .map(([tierId, quantity]) => ({ tierId, quantity })),
+});
 
-  let next = selection;
-  const messages: string[] = [];
+/** The part of the selection that a refreshed concert shows can no longer be chosen. */
+export function findShortfall(
+  selection: Selection,
+  tiers: Tier[],
+): HoldShortfall {
+  const shortfall: HoldShortfall = { seats: [], tiers: [] };
   for (const tier of tiers) {
     if (tier.seated) {
       for (const { label, taken } of tier.seats) {
-        if (!taken || !next.seats.includes(label)) continue;
-        next = toggleSeat(next, label);
-        messages.push(`Seat ${label} was just taken, so it was deselected.`);
+        if (taken && selection.seats.includes(label)) shortfall.seats.push(label);
       }
-    } else if (selectedIn(tier, next).quantity > tier.available) {
-      next = setQuantity(next, tier.id, tier.available);
-      messages.push(
-        tier.available === 0
-          ? `${tier.name} has none left, so your quantity was set to 0.`
-          : `Only ${tier.available} left in ${tier.name}, so your quantity was reduced.`,
-      );
+      continue;
     }
+    const { id, name, available } = tier;
+    const requested = selectedIn(tier, selection).quantity;
+    if (requested > available) shortfall.tiers.push({ id, name, requested, available });
   }
-  return { selection: next, messages };
+  return shortfall;
 }
+
+/** Deselects the taken seats, lowers the short quantities, and keeps the rest. */
+export function dropShortfall(
+  selection: Selection,
+  { seats, tiers }: HoldShortfall,
+): Selection {
+  const quantities = { ...selection.quantities };
+  for (const { id, available } of tiers) {
+    quantities[id] = Math.min(quantities[id] ?? 0, available);
+  }
+  return {
+    seats: selection.seats.filter((label) => !seats.includes(label)),
+    quantities,
+  };
+}
+
+/** A message about each thing that `dropShortfall` drops. */
+export const describeShortfall = ({ seats, tiers }: HoldShortfall): string[] => [
+  ...seats.map((label) => `Seat ${label} was just taken, so it was deselected.`),
+  ...tiers.map(({ name, available }) =>
+    available === 0
+      ? `${name} has none left, so your quantity was set to 0.`
+      : `Only ${available} left in ${name}, so your quantity was reduced.`,
+  ),
+];

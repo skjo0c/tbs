@@ -1,7 +1,9 @@
 import type { ConcertResponse, ConcertSummary, Seat } from "@tbs/shared";
 import { cached } from "./cache.ts";
 import type { Database } from "./db/database.ts";
+import { ticketIsFree } from "./db/sql.ts";
 import { ApiError } from "./errors.ts";
+import { compareSeatLabels } from "./seat-order.ts";
 
 export interface Concerts {
   /** Concerts that have not started, soonest first. */
@@ -30,7 +32,7 @@ interface TierRow {
 interface SeatRow {
   tier_id: string;
   seat_label: string;
-  status: "available" | "held" | "sold";
+  free: boolean;
 }
 
 export interface ConcertsDependencies {
@@ -63,15 +65,11 @@ function readConcert(db: Database, id: string): Promise<ConcertResponse> {
         .select("id", "name", "starts_at", { now: trx.fn.now() })
         .where({ id })
         .first();
-      if (!concert) {
-        throw new ApiError(404, "CONCERT_NOT_FOUND", "There is no such concert");
-      }
+      if (!concert) throw concertNotFound();
 
       const tiers = await trx("tiers")
         .leftJoin("tickets", (join) =>
-          join
-            .on("tickets.tier_id", "tiers.id")
-            .andOnVal("tickets.status", "available"),
+          join.on("tickets.tier_id", "tiers.id").andOn(ticketIsFree(trx)),
         )
         .select("tiers.id", "tiers.name", "tiers.price_cents", "tiers.seated")
         .count<TierRow[]>({ available: "tickets.id" })
@@ -80,7 +78,7 @@ function readConcert(db: Database, id: string): Promise<ConcertResponse> {
         .orderBy([{ column: "tiers.price_cents", order: "desc" }, "tiers.name"]);
 
       const seats: SeatRow[] = await trx("tickets")
-        .select("tier_id", "seat_label", "status")
+        .select("tier_id", "seat_label", { free: ticketIsFree(trx) })
         .where({ concert_id: id })
         .whereNotNull("seat_label");
 
@@ -99,19 +97,16 @@ function readConcert(db: Database, id: string): Promise<ConcertResponse> {
   );
 }
 
-const toSummary = ({ id, name, starts_at }: ConcertRow): ConcertSummary => ({
+export const concertNotFound = () =>
+  new ApiError(404, "CONCERT_NOT_FOUND", "There is no such concert");
+
+export const toSummary = ({ id, name, starts_at }: ConcertRow): ConcertSummary => ({
   id,
   name,
   startsAt: starts_at.toISOString(),
 });
 
-// Numeric, so that A2 comes before A10.
-const seatOrder = new Intl.Collator("en", { numeric: true });
-
 const toSeats = (rows: SeatRow[]): Seat[] =>
   rows
-    .map(({ seat_label, status }) => ({
-      label: seat_label,
-      taken: status !== "available",
-    }))
-    .sort((a, b) => seatOrder.compare(a.label, b.label));
+    .map(({ seat_label, free }) => ({ label: seat_label, taken: !free }))
+    .sort((a, b) => compareSeatLabels(a.label, b.label));

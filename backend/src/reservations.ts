@@ -1,0 +1,266 @@
+import type {
+  HoldRequest,
+  HoldShortfall,
+  ReservationResponse,
+  ReservationStatus,
+} from "@tbs/shared";
+import type { Knex } from "knex";
+import { concertNotFound, toSummary } from "./concerts.ts";
+import type { Database } from "./db/database.ts";
+import { clockTime, secondsFromNow, ticketIsFree } from "./db/sql.ts";
+import { ApiError } from "./errors.ts";
+import { compareSeatLabels } from "./seat-order.ts";
+
+const HOLD_SECONDS = 5 * 60;
+
+export interface Reservations {
+  /** Holds every ticket asked for, or none of them. */
+  hold(
+    userId: string,
+    request: Required<HoldRequest>,
+  ): Promise<ReservationResponse>;
+  /** Rejects with a 404 if there is none, or it is another user's. */
+  get(userId: string, id: string): Promise<ReservationResponse>;
+}
+
+interface TierRow {
+  id: string;
+  name: string;
+  seated: boolean;
+}
+
+interface TicketRow {
+  id: string;
+  tier_id: string;
+  seat_label: string | null;
+}
+
+interface ReservationRow {
+  id: string;
+  status: ReservationStatus;
+  expires_at: Date;
+  server_now: Date;
+  concert_id: string;
+  concert_name: string;
+  concert_starts_at: Date;
+}
+
+interface ItemRow {
+  tier_id: string;
+  tier_name: string;
+  price_cents: number;
+  quantity: number;
+  seat_labels: string[];
+}
+
+export function createReservations({ db }: { db: Database }): Reservations {
+  return {
+    hold: (userId, request) =>
+      db.transaction(async (trx) => {
+        const tiers = await checkRequest(trx, request);
+        const tickets = await claim(trx, request, tiers);
+        const id = await save(trx, userId, request.concertId, tickets);
+        return readReservation(trx, userId, id);
+      }),
+    get: (userId, id) => readReservation(db, userId, id),
+  };
+}
+
+/**
+ * Rejects a request that could never succeed, and one for a concert that has
+ * started. Returns the concert's tiers by ID.
+ */
+async function checkRequest(
+  trx: Knex.Transaction,
+  { concertId, seats, quantities }: Required<HoldRequest>,
+): Promise<Map<string, TierRow>> {
+  const concert: { starts_at: Date; now: Date } | undefined = await trx("concerts")
+    .select("starts_at", { now: trx.fn.now() })
+    .where({ id: concertId })
+    .first();
+  if (!concert) throw concertNotFound();
+
+  const tierRows: TierRow[] = await trx("tiers")
+    .select("id", "name", "seated")
+    .where({ concert_id: concertId });
+  const tiers = new Map(tierRows.map((tier) => [tier.id, tier]));
+  for (const { tierId } of quantities) {
+    const tier = tiers.get(tierId);
+    if (!tier) throw invalidRequest(`This concert has no tier ${tierId}`);
+    if (tier.seated) {
+      throw invalidRequest(`${tier.name} is seated, so choose its seats by label`);
+    }
+  }
+
+  const known: { seat_label: string }[] = await trx("tickets")
+    .select("seat_label")
+    .where({ concert_id: concertId })
+    .whereIn("seat_label", seats);
+  const unknown = without(seats, known);
+  if (unknown.length > 0) {
+    throw invalidRequest(`This concert has no seat ${unknown.join(", ")}`);
+  }
+
+  if (concert.starts_at <= concert.now) {
+    throw new ApiError(
+      409,
+      "CONCERT_CLOSED",
+      "This concert has started, so its tickets can no longer be held",
+    );
+  }
+  return tiers;
+}
+
+const invalidRequest = (message: string) =>
+  new ApiError(400, "INVALID_REQUEST", message);
+
+const without = (labels: string[], rows: { seat_label: string | null }[]) => {
+  const found = new Set(rows.map(({ seat_label }) => seat_label));
+  return labels.filter((label) => !found.has(label));
+};
+
+/**
+ * Locks every ticket asked for, or rejects with all that are missing. They
+ * stay free until `save` gives them an owner.
+ */
+async function claim(
+  trx: Knex.Transaction,
+  { concertId, seats, quantities }: Required<HoldRequest>,
+  tiers: Map<string, TierRow>,
+): Promise<TicketRow[]> {
+  const claimed: TicketRow[] = await freeTickets(trx)
+    .where({ concert_id: concertId })
+    .whereIn("seat_label", seats);
+  const shortfall: HoldShortfall = {
+    seats: without(seats, claimed).sort(compareSeatLabels),
+    tiers: [],
+  };
+
+  for (const { tierId, quantity } of quantities) {
+    const tickets: TicketRow[] = await freeTickets(trx)
+      .where({ tier_id: tierId })
+      .limit(quantity);
+    claimed.push(...tickets);
+    if (tickets.length < quantity) {
+      shortfall.tiers.push({
+        id: tierId,
+        name: tiers.get(tierId)!.name,
+        requested: quantity,
+        available: tickets.length,
+      });
+    }
+  }
+
+  if (shortfall.seats.length > 0) {
+    throw new ApiError(409, "SEATS_UNAVAILABLE", "Some of these seats are taken", {
+      details: shortfall,
+    });
+  }
+  if (shortfall.tiers.length > 0) {
+    throw new ApiError(
+      409,
+      "INSUFFICIENT_INVENTORY",
+      "There are not enough tickets left",
+      { details: shortfall },
+    );
+  }
+  return claimed;
+}
+
+/** Skips tickets that another request is claiming, so that nobody waits. */
+const freeTickets = (trx: Knex.Transaction) =>
+  trx("tickets")
+    .select("id", "tier_id", "seat_label")
+    .where(ticketIsFree(trx))
+    .forUpdate()
+    .skipLocked();
+
+async function save(
+  trx: Knex.Transaction,
+  userId: string,
+  concertId: string,
+  tickets: TicketRow[],
+): Promise<string> {
+  const [reservation] = await trx("reservations")
+    .insert({
+      user_id: userId,
+      concert_id: concertId,
+      expires_at: secondsFromNow(trx, HOLD_SECONDS),
+    })
+    .returning<{ id: string }[]>("id");
+  const { id } = reservation!;
+
+  await trx("tickets")
+    .whereIn("id", tickets.map((ticket) => ticket.id))
+    .update({ status: "held", reservation_id: id });
+
+  const tierIds = new Set(tickets.map(({ tier_id }) => tier_id));
+  await trx("reservation_items").insert(
+    [...tierIds].map((tier_id) => {
+      const inTier = tickets.filter((ticket) => ticket.tier_id === tier_id);
+      return {
+        reservation_id: id,
+        tier_id,
+        quantity: inTier.length,
+        seat_labels: inTier
+          .flatMap(({ seat_label }) => seat_label ?? [])
+          .sort(compareSeatLabels),
+      };
+    }),
+  );
+  return id;
+}
+
+async function readReservation(
+  db: Knex,
+  userId: string,
+  id: string,
+): Promise<ReservationResponse> {
+  const row: ReservationRow | undefined = await db("reservations")
+    .join("concerts", "concerts.id", "reservations.concert_id")
+    .select("reservations.id", "reservations.status", "reservations.expires_at", {
+      server_now: clockTime(db),
+      concert_id: "concerts.id",
+      concert_name: "concerts.name",
+      concert_starts_at: "concerts.starts_at",
+    })
+    .where({ "reservations.id": id, "reservations.user_id": userId })
+    .first();
+  if (!row) {
+    throw new ApiError(404, "RESERVATION_NOT_FOUND", "There is no such reservation");
+  }
+
+  const items: ItemRow[] = await db("reservation_items")
+    .join("tiers", "tiers.id", "reservation_items.tier_id")
+    .select("tier_id", "price_cents", "quantity", "seat_labels", {
+      tier_name: "tiers.name",
+    })
+    .where({ reservation_id: id })
+    .orderBy([{ column: "price_cents", order: "desc" }, "tier_name"]);
+
+  return {
+    id: row.id,
+    status:
+      row.status === "held" && row.expires_at <= row.server_now
+        ? "expired"
+        : row.status,
+    concert: toSummary({
+      id: row.concert_id,
+      name: row.concert_name,
+      starts_at: row.concert_starts_at,
+    }),
+    expiresAt: row.expires_at.toISOString(),
+    serverNow: row.server_now.toISOString(),
+    items: items.map((item) => ({
+      tierId: item.tier_id,
+      tierName: item.tier_name,
+      priceCents: item.price_cents,
+      quantity: item.quantity,
+      seats: item.seat_labels,
+    })),
+    totalCents: items.reduce(
+      (total, { price_cents, quantity }) => total + price_cents * quantity,
+      0,
+    ),
+  };
+}

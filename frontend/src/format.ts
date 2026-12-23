@@ -17,3 +17,9 @@ const price = new Intl.NumberFormat(undefined, {
 });
 
 export const formatPrice = (cents: number) => price.format(cents / 100);
+
+/** Minutes and seconds, such as "4:05". Rounds up, so that "0:00" means over. */
+export function formatCountdown(ms: number): string {
+  const seconds = Math.ceil(ms / 1_000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}

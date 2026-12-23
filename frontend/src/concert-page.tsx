@@ -1,18 +1,30 @@
-import type { ConcertResponse, Tier } from "@tbs/shared";
-import { useQuery } from "@tanstack/react-query";
+import type { ConcertResponse, HoldShortfall, Tier } from "@tbs/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
-import { ApiError, getConcert } from "./api.ts";
+import { Link, useNavigate, useParams } from "react-router";
+import {
+  getConcert,
+  holdTickets,
+  isBadLink,
+  isRefusal,
+  retryUnlessBadLink,
+  shortfallOf,
+} from "./api.ts";
+import { reservationKey } from "./checkout-page.tsx";
+import { useDemoUser } from "./demo-user.tsx";
 import { formatDateTime, formatPrice } from "./format.ts";
 import { LoadError } from "./load-error.tsx";
 import { SeatMap } from "./seat-map.tsx";
 import {
+  describeShortfall,
+  dropShortfall,
   emptySelection,
+  findShortfall,
   MAX_TICKETS_PER_CONCERT,
-  reconcile,
   selectedIn,
   setQuantity,
   toggleSeat,
+  toHoldRequest,
   totalCents,
   totalQuantity,
   type Selection,
@@ -37,7 +49,7 @@ function ConcertLoader({ id }: { id: string }) {
     queryKey: ["concerts", id],
     queryFn: ({ signal }) => getConcert(id, signal),
     refetchInterval: ({ state }) => (isBadLink(state.error) ? false : REFRESH_MS),
-    retry: (failures, error) => !isBadLink(error) && failures < 3,
+    retry: retryUnlessBadLink,
   });
 
   // Checked first, so that a failed refresh keeps the page and the selection.
@@ -57,25 +69,46 @@ function ConcertLoader({ id }: { id: string }) {
   return <LoadError what="this concert" query={query} />;
 }
 
-/** The ID is malformed or unknown, so asking again will not help. */
-const isBadLink = (error: Error | null) =>
-  error instanceof ApiError && (error.status === 400 || error.status === 404);
-
 function Concert({ concert }: { concert: ConcertResponse }) {
   const [selection, setSelection] = useState(emptySelection);
   const [messages, setMessages] = useState<string[]>([]);
+
+  const lose = (shortfall: HoldShortfall) => {
+    setSelection((current) => dropShortfall(current, shortfall));
+    setMessages((current) => [...current, ...describeShortfall(shortfall)]);
+  };
 
   // Each refresh that changed something is checked against the selection once.
   // Setting state while rendering avoids showing a taken seat as selected.
   const [checked, setChecked] = useState(concert);
   if (concert !== checked) {
     setChecked(concert);
-    const result = reconcile(selection, concert);
-    setSelection(result.selection);
-    if (result.messages.length > 0) {
-      setMessages([...messages, ...result.messages]);
-    }
+    // The page already says why a closed concert loses everything.
+    if (concert.closed) setSelection(emptySelection);
+    else lose(findShortfall(selection, concert.tiers));
   }
+
+  const user = useDemoUser();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const hold = useMutation({
+    mutationFn: () => holdTickets(user.id, toHoldRequest(concert.id, selection)),
+    // Fail at once when offline, rather than holding tickets on reconnecting.
+    networkMode: "always",
+  });
+  const pressHold = () =>
+    hold.mutate(undefined, {
+      onSuccess: (held) => {
+        const { id } = held.reservation;
+        queryClient.setQueryData(reservationKey(user.id, id), held);
+        navigate(`/reservations/${id}`);
+      },
+      onError: (error) => {
+        const shortfall = shortfallOf(error);
+        if (shortfall) lose(shortfall);
+        void queryClient.invalidateQueries({ queryKey: ["concerts", concert.id] });
+      },
+    });
 
   const remaining =
     MAX_TICKETS_PER_CONCERT - totalQuantity(concert.tiers, selection);
@@ -116,8 +149,21 @@ function Concert({ concert }: { concert: ConcertResponse }) {
             </div>
           )}
         </div>
+        {hold.error && !concert.closed && (
+          <p role="alert">
+            {isRefusal(hold.error)
+              ? "Your tickets were not held."
+              : "There was no clear answer, so your tickets may or may not be held."}{" "}
+            {hold.error.message}.
+          </p>
+        )}
         {!concert.closed && (
-          <SelectionSummary tiers={concert.tiers} selection={selection} />
+          <SelectionSummary
+            tiers={concert.tiers}
+            selection={selection}
+            holding={hold.isPending}
+            onHold={pressHold}
+          />
         )}
       </div>
     </>
@@ -199,17 +245,22 @@ function TierChoice({
 function SelectionSummary({
   tiers,
   selection,
+  holding,
+  onHold,
 }: {
   tiers: Tier[];
   selection: Selection;
+  holding: boolean;
+  onHold: () => void;
 }) {
+  const quantity = totalQuantity(tiers, selection);
   const chosen = tiers
     .map((tier) => ({ tier, ...selectedIn(tier, selection) }))
     .filter(({ quantity }) => quantity > 0);
   return (
     <section aria-label="Your selection">
       <p>
-        {totalQuantity(tiers, selection)} of up to {MAX_TICKETS_PER_CONCERT}{" "}
+        {quantity} of up to {MAX_TICKETS_PER_CONCERT}{" "}
         tickets selected
       </p>
       {chosen.map(({ tier, seats, quantity }) => (
@@ -221,8 +272,11 @@ function SelectionSummary({
       ))}
       <p>
         <strong>Total: {formatPrice(totalCents(tiers, selection))}</strong>{" "}
-        Selecting tickets does not reserve them.
+        Selecting tickets does not reserve them until you press Hold.
       </p>
+      <button type="button" disabled={holding || quantity === 0} onClick={onHold}>
+        {holding ? "Holding…" : "Hold for five minutes"}
+      </button>
     </section>
   );
 }

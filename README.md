@@ -15,8 +15,14 @@ npm run db:seed
 npm run dev
 ```
 
-Open <http://localhost:5174>. It lists the upcoming concerts; open one to see its seats. The API is on port 3001, and
+Open <http://localhost:5174>. It lists the upcoming concerts; open one to choose tickets and hold them for five
+minutes. The API is on port 3001, and
 <http://localhost:3001/health> shows whether it can reach the database.
+
+To race two users, open the same concert in two tabs and pick a different demo user in each. There is no login: the API
+trusts the UUID in the `X-User-Id` header, which says who a user is but proves nothing.
+
+After pulling new code, run `npm run db:migrate` again.
 
 ## Commands
 

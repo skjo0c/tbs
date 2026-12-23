@@ -2,22 +2,30 @@ import type {
   ConcertListResponse,
   ConcertResponse,
   HealthResponse,
+  ReservationResponse,
 } from "@tbs/shared";
-import express, { type Express } from "express";
+import express, { type Express, type Request } from "express";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { Concerts } from "./concerts.ts";
 import { ApiError, errorHandler, unknownRouteHandler } from "./errors.ts";
 import type { Health } from "./health.ts";
 import { logRequests } from "./request-log.ts";
+import type { Reservations } from "./reservations.ts";
 
 export interface AppDependencies {
   logger: Logger;
   health: Health;
   concerts: Concerts;
+  reservations: Reservations;
 }
 
-export function createApp({ logger, health, concerts }: AppDependencies): Express {
+export function createApp({
+  logger,
+  health,
+  concerts,
+  reservations,
+}: AppDependencies): Express {
   const app = express();
   app.disable("x-powered-by");
   app.use(logRequests(logger));
@@ -38,17 +46,71 @@ export function createApp({ logger, health, concerts }: AppDependencies): Expres
     res.json((await concerts.get(parseId(req.params.id))) satisfies ConcertResponse);
   });
 
+  app.post("/reservations", async (req, res) => {
+    const userId = parseUserId(req);
+    const reservation = await reservations.hold(userId, parseHoldRequest(req.body));
+    res.status(201).json(reservation satisfies ReservationResponse);
+  });
+
+  app.get("/reservations/:id", async (req, res) => {
+    const userId = parseUserId(req);
+    res.json(
+      (await reservations.get(userId, parseId(req.params.id))) satisfies ReservationResponse,
+    );
+  });
+
   app.use(unknownRouteHandler);
   app.use(errorHandler);
 
   return app;
 }
 
-function parseId(value: string): string {
-  const result = z.guid().safeParse(value);
+// One spelling of each UUID, because they are also used as keys.
+const uuid = z.guid().toLowerCase();
+
+// Postgres cannot store a null character, so no seat has one.
+const seatLabel = z.string().regex(/^[^\0]+$/);
+
+const holdRequest = z
+  .object({
+    concertId: uuid,
+    seats: z.array(seatLabel).refine(isUnique, "Each seat can be named once").default([]),
+    quantities: z
+      .array(z.object({ tierId: uuid, quantity: z.int().positive() }))
+      .refine(
+        (quantities) => isUnique(quantities.map(({ tierId }) => tierId)),
+        "Each tier can be named once",
+      )
+      .default([]),
+  })
+  .refine(({ seats, quantities }) => seats.length + quantities.length > 0, {
+    message: "Choose at least one ticket",
+  });
+
+const parseId = (value: string) => parse(uuid, value, "The ID must be a UUID");
+
+/** Identifies the user, but proves nothing: there is no login. */
+const parseUserId = (req: Request) =>
+  parse(uuid, req.get("X-User-Id"), "The X-User-Id header must be a UUID");
+
+const parseHoldRequest = (body: unknown) => parse(holdRequest, body);
+
+function parse<T extends z.ZodType>(
+  schema: T,
+  value: unknown,
+  message?: string,
+): z.output<T> {
+  const result = schema.safeParse(value);
   if (!result.success) {
-    throw new ApiError(400, "INVALID_REQUEST", "The ID must be a UUID");
+    throw new ApiError(
+      400,
+      "INVALID_REQUEST",
+      message ?? z.prettifyError(result.error),
+    );
   }
-  // One spelling, because the ID is also a cache key.
-  return result.data.toLowerCase();
+  return result.data;
+}
+
+function isUnique(values: string[]): boolean {
+  return new Set(values).size === values.length;
 }
