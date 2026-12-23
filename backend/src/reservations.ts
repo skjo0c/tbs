@@ -155,8 +155,10 @@ async function checkLimit(
   userId: string,
   { concertId, seats, quantities }: Required<HoldRequest>,
 ): Promise<void> {
-  // A query of its own, so that the count sees what was committed while it waited.
+  // Separate from the count, which must see what was committed while this waited.
   await lockUserAndConcert(trx, userId, concertId);
+  // By the actual time, as when a payment settles, so that they agree on whether
+  // a hold has expired.
   const counted: { total?: number | null } | undefined = await trx("reservations")
     .join("reservation_items", "reservation_items.reservation_id", "reservations.id")
     .where({ user_id: userId, concert_id: concertId })
@@ -180,9 +182,9 @@ async function checkLimit(
 }
 
 function limitMessage(alreadyHas: number): string {
-  const limit = `Each person can have up to ${MAX_TICKETS_PER_CONCERT} tickets for a concert`;
+  const limit = `You can have up to ${MAX_TICKETS_PER_CONCERT} tickets for a concert`;
   if (alreadyHas === 0) return limit;
-  const left = MAX_TICKETS_PER_CONCERT - alreadyHas;
+  const left = Math.max(0, MAX_TICKETS_PER_CONCERT - alreadyHas);
   return `${limit}. You already have ${alreadyHas}, so you can hold ${left === 0 ? "no" : left} more`;
 }
 

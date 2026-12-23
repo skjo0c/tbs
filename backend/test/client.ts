@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
   ConcertResponse,
   ConfirmRequest,
@@ -45,6 +46,16 @@ export const hold = async (
   read<ReservationResponse>(
     await postHold(url, userId, { concertId: CONCERT, ...request }),
     201,
+  );
+
+/** Holds each seat for a user of its own, because of the limit for one user. */
+export const holdOnePerUser = (url: string, seats: string[]) =>
+  Promise.all(
+    seats.map(async (seat) => {
+      const userId = randomUUID();
+      const { id } = await hold(url, userId, { seats: [seat] });
+      return { id, userId };
+    }),
   );
 
 export const general = (quantity: number) => ({

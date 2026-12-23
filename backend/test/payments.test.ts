@@ -17,6 +17,7 @@ import {
   getReservation,
   getStatus,
   hold,
+  holdOnePerUser,
   PAY_VIP,
   postConfirm,
   postHold,
@@ -287,11 +288,7 @@ test("payments settling just as their holds expire never sell a seat twice", asy
   const seats = Array.from({ length: 40 }, (_, n) => `A${n + 1}`);
   await insertConcert(db, { vipSeats: seats, generalTickets: 0 });
   const url = await start();
-  // A user for each seat, because of the limit on tickets for one user.
-  const users = seats.map(() => randomUUID());
-  const holds = await Promise.all(
-    seats.map((seat, n) => hold(url, users[n]!, { seats: [seat] })),
-  );
+  const holds = await holdOnePerUser(url, seats);
   // Each hold runs out at a slightly different moment around the settling.
   provider.onCharge = () => sleep(200);
   await Promise.all(holds.map(({ id }, n) => setExpiry(db, id, 150 + n * 40)));
@@ -306,7 +303,7 @@ test("payments settling just as their holds expire never sell a seat twice", asy
     }
   };
   const [paid, reclaimed] = await Promise.all([
-    Promise.all(holds.map(({ id }, n) => postConfirm(url, users[n]!, id, PAY_VIP))),
+    Promise.all(holds.map(({ id, userId }) => postConfirm(url, userId, id, PAY_VIP))),
     Promise.all(seats.map(reclaim)),
   ]);
 
