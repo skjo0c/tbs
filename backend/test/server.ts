@@ -7,7 +7,12 @@ import { createApp, type AppDependencies } from "../src/app.ts";
 const defaults: AppDependencies = {
   logger: pino({ level: "silent" }),
   health: { check: async () => {} },
-  concerts: { listUpcoming: async () => [] },
+  concerts: {
+    listUpcoming: async () => [],
+    get: async () => {
+      throw new Error("No concerts were passed to serve()");
+    },
+  },
 };
 
 /** Serves an app on a free port until the test ends, and returns its base URL. */

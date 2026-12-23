@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { getConcerts } from "./api.ts";
 import { formatDateTime } from "./format.ts";
+import { LoadError } from "./load-error.tsx";
 
 export function ConcertListPage() {
   return (
@@ -22,18 +23,7 @@ function ConcertList() {
   // Checked first, so that a failed refresh keeps the list already shown.
   if (query.data) return <Concerts concerts={query.data.concerts} />;
   if (query.isPending) return <p role="status">Loading concerts…</p>;
-  return (
-    <div role="alert">
-      <p>Could not load concerts. {query.error.message}.</p>
-      <button
-        type="button"
-        disabled={query.isFetching}
-        onClick={() => query.refetch()}
-      >
-        Try again
-      </button>
-    </div>
-  );
+  return <LoadError what="concerts" query={query} />;
 }
 
 function Concerts({ concerts }: { concerts: ConcertSummary[] }) {

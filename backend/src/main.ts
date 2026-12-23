@@ -17,7 +17,10 @@ const db = createDatabase({
 const app = createApp({
   logger,
   health: createHealth({ db }),
-  concerts: createConcerts({ db }),
+  concerts: createConcerts({
+    db,
+    availabilityCacheMs: config.AVAILABILITY_CACHE_MS,
+  }),
 });
 
 const server = app.listen(config.PORT, (error) => {
