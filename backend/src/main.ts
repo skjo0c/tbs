@@ -1,5 +1,6 @@
 import { pino } from "pino";
 import { createApp } from "./app.ts";
+import { createConcerts } from "./concerts.ts";
 import { loadServerConfig } from "./config.ts";
 import { createDatabase } from "./db/database.ts";
 import { createHealth } from "./health.ts";
@@ -13,7 +14,11 @@ const db = createDatabase({
   poolSize: config.DATABASE_POOL_SIZE,
   logger,
 });
-const app = createApp({ logger, health: createHealth({ db }) });
+const app = createApp({
+  logger,
+  health: createHealth({ db }),
+  concerts: createConcerts({ db }),
+});
 
 const server = app.listen(config.PORT, (error) => {
   if (error) {

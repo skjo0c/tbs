@@ -4,7 +4,7 @@ Reserve and pay for concert tickets, such that the same ticket is never sold twi
 
 ## Run it
 
-You need Node 22.12 or later and Docker with Compose.
+You need Node 22.18 or later and Docker with Compose.
 
 ```sh
 npm install
@@ -15,7 +15,8 @@ npm run db:seed
 npm run dev
 ```
 
-Open <http://localhost:5174>. The page shows whether the API (port 3001) and the database are connected.
+Open <http://localhost:5174>. It lists the upcoming concerts. The API is on port 3001, and
+<http://localhost:3001/health> shows whether it can reach the database.
 
 ## Commands
 
@@ -29,7 +30,7 @@ Run these from the root.
 | `npm run build` | Type-checks and builds every package |
 | `npm run db:up` / `npm run db:down` | Starts / stops Postgres, keeping its data |
 | `npm run db:migrate` | Applies new migrations to `tbs_dev` |
-| `npm run db:seed` | Loads the demo data into `tbs_dev` |
+| `npm run db:seed` | Adds any missing demo data to `tbs_dev`, leaving existing rows alone |
 | `npm run db:reset` | Empties `tbs_dev`, then migrates and seeds it again |
 
 ## Layout

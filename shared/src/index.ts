@@ -13,3 +13,15 @@ export interface ErrorResponse {
 export interface HealthResponse {
   status: "ok";
 }
+
+export interface ConcertSummary {
+  id: string;
+  name: string;
+  /** ISO 8601, in UTC. */
+  startsAt: string;
+}
+
+/** `GET /concerts`: the concerts that have not started, soonest first. */
+export interface ConcertListResponse {
+  concerts: ConcertSummary[];
+}
