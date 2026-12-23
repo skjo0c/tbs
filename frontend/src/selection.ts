@@ -1,6 +1,7 @@
 import type { ConcertResponse, Tier } from "@tbs/shared";
 
-export const MAX_TICKETS_PER_TIER = 10;
+/** Across all of a concert's tiers together. */
+export const MAX_TICKETS_PER_CONCERT = 10;
 
 /** What the user has chosen. It reserves nothing. */
 export interface Selection {
@@ -28,8 +29,8 @@ export function selectedIn(tier: Tier, selection: Selection): TierSelection {
   return { seats, quantity: seats.length };
 }
 
-export const maxQuantity = (tier: Tier) =>
-  Math.min(MAX_TICKETS_PER_TIER, tier.available);
+export const totalQuantity = (tiers: Tier[], selection: Selection) =>
+  tiers.reduce((total, tier) => total + selectedIn(tier, selection).quantity, 0);
 
 export function toggleSeat(selection: Selection, label: string): Selection {
   const seats = selection.seats.includes(label)

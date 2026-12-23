@@ -8,13 +8,13 @@ import { LoadError } from "./load-error.tsx";
 import { SeatMap } from "./seat-map.tsx";
 import {
   emptySelection,
-  MAX_TICKETS_PER_TIER,
-  maxQuantity,
+  MAX_TICKETS_PER_CONCERT,
   reconcile,
   selectedIn,
   setQuantity,
   toggleSeat,
   totalCents,
+  totalQuantity,
   type Selection,
 } from "./selection.ts";
 
@@ -77,6 +77,9 @@ function Concert({ concert }: { concert: ConcertResponse }) {
     }
   }
 
+  const remaining =
+    MAX_TICKETS_PER_CONCERT - totalQuantity(concert.tiers, selection);
+
   return (
     <>
       <h1>{concert.name}</h1>
@@ -95,6 +98,7 @@ function Concert({ concert }: { concert: ConcertResponse }) {
           tier={tier}
           closed={concert.closed}
           selection={selection}
+          remaining={remaining}
           onChange={setSelection}
         />
       ))}
@@ -124,10 +128,18 @@ interface TierSectionProps {
   tier: Tier;
   closed: boolean;
   selection: Selection;
+  /** How many more tickets the user may select, in any tier. */
+  remaining: number;
   onChange: (update: (selection: Selection) => Selection) => void;
 }
 
-function TierSection({ tier, closed, selection, onChange }: TierSectionProps) {
+function TierSection({
+  tier,
+  closed,
+  selection,
+  remaining,
+  onChange,
+}: TierSectionProps) {
   return (
     <section>
       <h2>{tier.name}</h2>
@@ -136,7 +148,12 @@ function TierSection({ tier, closed, selection, onChange }: TierSectionProps) {
         {!closed && `, ${tier.available === 0 ? "none" : tier.available} available`}
       </p>
       {!closed && (
-        <TierChoice tier={tier} selection={selection} onChange={onChange} />
+        <TierChoice
+          tier={tier}
+          selection={selection}
+          remaining={remaining}
+          onChange={onChange}
+        />
       )}
     </section>
   );
@@ -145,36 +162,33 @@ function TierSection({ tier, closed, selection, onChange }: TierSectionProps) {
 function TierChoice({
   tier,
   selection,
+  remaining,
   onChange,
 }: Omit<TierSectionProps, "closed">) {
   const { seats, quantity } = selectedIn(tier, selection);
   if (tier.seated) {
     return (
-      <>
-        <p>
-          {quantity} of up to {MAX_TICKETS_PER_TIER} seats selected
-        </p>
-        <SeatMap
-          seats={tier.seats}
-          selected={seats}
-          canSelectMore={quantity < MAX_TICKETS_PER_TIER}
-          onToggle={(label) => onChange((current) => toggleSeat(current, label))}
-        />
-      </>
+      <SeatMap
+        seats={tier.seats}
+        selected={seats}
+        canSelectMore={remaining > 0}
+        onToggle={(label) => onChange((current) => toggleSeat(current, label))}
+      />
     );
   }
+  const max = Math.min(quantity + remaining, tier.available);
   return (
     <label>
       Quantity{" "}
       <select
         value={quantity}
-        disabled={tier.available === 0}
+        disabled={max === 0}
         onChange={({ target }) => {
           const chosen = Number(target.value);
           onChange((current) => setQuantity(current, tier.id, chosen));
         }}
       >
-        {Array.from({ length: maxQuantity(tier) + 1 }, (_, option) => (
+        {Array.from({ length: max + 1 }, (_, option) => (
           <option key={option}>{option}</option>
         ))}
       </select>
@@ -194,7 +208,10 @@ function SelectionSummary({
     .filter(({ quantity }) => quantity > 0);
   return (
     <section aria-label="Your selection">
-      {chosen.length === 0 && <p>Nothing selected yet.</p>}
+      <p>
+        {totalQuantity(tiers, selection)} of up to {MAX_TICKETS_PER_CONCERT}{" "}
+        tickets selected
+      </p>
       {chosen.map(({ tier, seats, quantity }) => (
         <p key={tier.id}>
           {quantity} × {tier.name}
