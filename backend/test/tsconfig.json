@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": false,
+    "tsBuildInfoFile": "../dist/test.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": [".", "../vitest.config.ts"],
+  "references": [{ "path": ".." }, { "path": "../../shared" }]
+}
