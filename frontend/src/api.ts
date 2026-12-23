@@ -1,4 +1,4 @@
-import type { ErrorResponse, HealthResponse } from "@tbs/shared";
+import type { ConcertListResponse, ErrorResponse } from "@tbs/shared";
 
 /** An error response from the API. */
 export class ApiError extends Error {
@@ -27,5 +27,5 @@ function isErrorResponse(body: unknown): body is ErrorResponse {
   return typeof body === "object" && body !== null && "error" in body;
 }
 
-export const getHealth = (signal: AbortSignal) =>
-  get<HealthResponse>("/health", signal);
+export const getConcerts = (signal: AbortSignal) =>
+  get<ConcertListResponse>("/concerts", signal);

@@ -3,11 +3,18 @@ import { pino } from "pino";
 import { onTestFinished } from "vitest";
 import { createApp, type AppDependencies } from "../src/app.ts";
 
+/** Stand-ins for whatever a test does not pass in itself. */
+const defaults: AppDependencies = {
+  logger: pino({ level: "silent" }),
+  health: { check: async () => {} },
+  concerts: { listUpcoming: async () => [] },
+};
+
 /** Serves an app on a free port until the test ends, and returns its base URL. */
 export async function serve(
-  dependencies: Omit<AppDependencies, "logger"> & Partial<AppDependencies>,
+  dependencies: Partial<AppDependencies> = {},
 ): Promise<string> {
-  const app = createApp({ logger: pino({ level: "silent" }), ...dependencies });
+  const app = createApp({ ...defaults, ...dependencies });
   const server = app.listen(0, "127.0.0.1");
   onTestFinished(async () => {
     server.closeAllConnections();

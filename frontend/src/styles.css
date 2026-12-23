@@ -5,10 +5,16 @@ body {
   font-family: system-ui, sans-serif;
 }
 
-.up {
-  color: #14713d;
+.concerts {
+  padding: 0;
+  list-style: none;
 }
 
-.down {
-  color: #b3261e;
+.concerts li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid #ddd;
 }
