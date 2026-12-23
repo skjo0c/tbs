@@ -73,9 +73,11 @@ function Reservation({
 }: TimedReservation) {
   const msLeft = useTicking(readMsLeft);
   const held = status === "held" && msLeft > 0;
-  const expired = status === "expired" || (status === "held" && !held);
+  // Not yet known to be expired: it may have been paid for in time.
+  const timeUp = status === "held" && !held;
   const { payment, pay } = usePayment(id);
   const paying = payment.isPending;
+  useRefreshWhen(id, timeUp);
   return (
     <>
       <h1>{held ? "Your tickets are held" : "Your reservation"}</h1>
@@ -93,16 +95,20 @@ function Reservation({
       )}
       {/* Always present, so that screen readers announce what appears in it. */}
       <div role="status">
-        {expired && paying && (
+        {paying && !held && status !== "confirmed" && (
           <p className="notice">
             The five minutes ran out during your payment. Waiting for its result…
           </p>
         )}
-        {expired && !paying && (
+        {timeUp && !paying && (
+          <p className="notice">
+            The five minutes ran out. Checking your reservation…
+          </p>
+        )}
+        {status === "expired" && !paying && (
           <p className="notice">
             <strong>Expired.</strong> The five minutes ran out, so these tickets
-            are no longer yours.{" "}
-            {payment.error ? "Any charge is refunded." : "You were not charged."}
+            are no longer yours. Any charge for them is refunded.
           </p>
         )}
         {status === "confirmed" && <p>Paid. These tickets are yours.</p>}
@@ -127,7 +133,7 @@ function Reservation({
       {held && payment.error && (
         <p role="alert">{describePaymentError(payment.error)}</p>
       )}
-      {(held || (expired && paying)) && (
+      {(held || (paying && status !== "confirmed")) && (
         <PayForm
           totalCents={totalCents}
           paying={paying}
@@ -136,6 +142,15 @@ function Reservation({
       )}
     </>
   );
+}
+
+function useRefreshWhen(id: string, needed: boolean) {
+  const user = useDemoUser();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!needed) return;
+    void queryClient.invalidateQueries({ queryKey: reservationKey(user.id, id) });
+  }, [needed, queryClient, user.id, id]);
 }
 
 /** Pays, and keeps the page's copy of the reservation up to date with the result. */
@@ -175,11 +190,10 @@ function usePayment(id: string) {
 
 /** For a payment that failed while the tickets are still held. */
 function describePaymentError(error: Error): string {
-  const totalCents = newTotalOf(error);
-  if (totalCents !== null) {
-    return `The price changed, so you were not charged. The total is now ${formatPrice(totalCents)}.`;
-  }
   const code = error instanceof ApiError ? error.code : null;
+  if (code === "PRICE_CHANGED") {
+    return "The price changed, so you were not charged. Check the new total before you pay.";
+  }
   if (code === "PAYMENT_DECLINED") {
     return "Your payment was declined. Your tickets are still held, so you can try again.";
   }

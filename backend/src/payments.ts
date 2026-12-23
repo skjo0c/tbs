@@ -14,7 +14,7 @@ import { readReservation } from "./reservations.ts";
 export interface Payments {
   /**
    * Charges the user for their hold and confirms it. Whenever it rejects, the
-   * reservation was not confirmed by this payment, and any charge is refunded
+   * reservation was not confirmed by this attempt, and any charge is refunded
    * or saved as due a refund.
    */
   confirm(
@@ -108,8 +108,8 @@ export function createPayments({
         throw new ApiError(402, "PAYMENT_DECLINED", "The payment was declined");
       }
 
-      const { paid, reservation } = await settle(attempt);
-      if (paid) return reservation;
+      const { confirmed, reservation } = await settle(attempt);
+      if (confirmed) return reservation;
       await refund(attempt.id);
       throw refusal(
         reservation.status,
@@ -198,7 +198,7 @@ async function savePricePaid(trx: Knex.Transaction, { id, reservationId }: Attem
 
 interface Result {
   /** Whether this attempt is the one that confirmed the reservation. */
-  paid: boolean;
+  confirmed: boolean;
   reservation: ReservationResponse;
 }
 
@@ -208,7 +208,7 @@ async function readResult(db: Knex, attempt: Attempt): Promise<Result> {
     .where({ id: attempt.id })
     .first();
   return {
-    paid: row.state === "succeeded",
+    confirmed: row.state === "succeeded",
     reservation: await readReservation(db, attempt.userId, attempt.reservationId),
   };
 }

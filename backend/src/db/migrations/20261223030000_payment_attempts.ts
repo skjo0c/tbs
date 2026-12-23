@@ -39,7 +39,7 @@ export async function up(knex: Knex): Promise<void> {
     table.check(
       "(status = 'confirmed') = (payment_attempt_id is not null)",
       undefined,
-      "reservations_paid_if_confirmed",
+      "reservations_attempt_if_confirmed",
     );
   });
 
@@ -54,7 +54,7 @@ export async function down(knex: Knex): Promise<void> {
     table.dropColumn("price_paid_cents");
   });
   await knex.schema.alterTable("reservations", (table) => {
-    table.dropChecks("reservations_paid_if_confirmed");
+    table.dropChecks("reservations_attempt_if_confirmed");
     table.dropColumn("payment_attempt_id");
   });
   await knex.schema.dropTable("payment_attempts");

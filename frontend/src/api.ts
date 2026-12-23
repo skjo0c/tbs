@@ -113,27 +113,17 @@ export const getReservation = async (
     }),
   );
 
-export const holdTickets = async (userId: string, hold: HoldRequest) =>
+const postReservation = async (userId: string, path: string, body: unknown) =>
   timed(
-    await request<ReservationResponse>("/reservations", {
+    await request<ReservationResponse>(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-User-Id": userId },
-      body: JSON.stringify(hold),
+      body: JSON.stringify(body),
     }),
   );
 
-export const payForHold = async (
-  userId: string,
-  id: string,
-  payment: ConfirmRequest,
-) =>
-  timed(
-    await request<ReservationResponse>(
-      `/reservations/${encodeURIComponent(id)}/confirm`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-User-Id": userId },
-        body: JSON.stringify(payment),
-      },
-    ),
-  );
+export const holdTickets = (userId: string, hold: HoldRequest) =>
+  postReservation(userId, "/reservations", hold);
+
+export const payForHold = (userId: string, id: string, payment: ConfirmRequest) =>
+  postReservation(userId, `/reservations/${encodeURIComponent(id)}/confirm`, payment);
