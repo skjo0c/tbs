@@ -38,3 +38,8 @@ export async function insertConcert(
     })),
   ]);
 }
+
+export const setExpiry = (db: Database, reservationId: string, msFromNow: number) =>
+  db("reservations")
+    .where({ id: reservationId })
+    .update({ expires_at: new Date(Date.now() + msFromNow) });

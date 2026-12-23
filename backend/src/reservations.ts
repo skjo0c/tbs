@@ -21,6 +21,8 @@ export interface Reservations {
   ): Promise<ReservationResponse>;
   /** Rejects with a 404 if there is none, or it is another user's. */
   get(userId: string, id: string): Promise<ReservationResponse>;
+  /** Gives up a hold, even during a payment, and puts its tickets back on sale. */
+  cancel(userId: string, id: string): Promise<ReservationResponse>;
 }
 
 interface TierRow {
@@ -63,6 +65,23 @@ export function createReservations({ db }: { db: Database }): Reservations {
         return readReservation(trx, userId, id);
       }),
     get: (userId, id) => readReservation(db, userId, id),
+    cancel: (userId, id) =>
+      db.transaction(async (trx) => {
+        // First, so that nobody can lock another user's tickets.
+        await readReservation(trx, userId, id);
+        await lockReservation(trx, id);
+        const { status } = await readReservation(trx, userId, id);
+        if (status !== "held") {
+          throw notHeld(status, {
+            confirmed: "This reservation is paid for, so it cannot be cancelled",
+          });
+        }
+        await trx("tickets")
+          .where({ reservation_id: id })
+          .update({ status: "available", reservation_id: null });
+        await trx("reservations").where({ id }).update({ status: "cancelled" });
+        return readReservation(trx, userId, id);
+      }),
   };
 }
 
@@ -206,6 +225,36 @@ async function save(
     }),
   );
   return id;
+}
+
+type EndedStatus = Exclude<ReservationStatus, "held">;
+
+const NOT_HELD: Record<EndedStatus, { code: string; message: string }> = {
+  confirmed: { code: "ALREADY_CONFIRMED", message: "This reservation is already paid for" },
+  cancelled: { code: "RESERVATION_CANCELLED", message: "This reservation was cancelled" },
+  expired: { code: "HOLD_EXPIRED", message: "The five minutes ran out" },
+};
+
+/** Refuses something that only a hold allows. `messages` replace the usual ones. */
+export const notHeld = (
+  status: EndedStatus,
+  messages: Partial<Record<EndedStatus, string>> = {},
+) =>
+  new ApiError(409, NOT_HELD[status].code, messages[status] ?? NOT_HELD[status].message);
+
+/**
+ * Locks a reservation and its tickets, so that whether it is still held can be
+ * checked and acted on. Without the tickets' locks, another hold could claim
+ * them if this one expired between the check and the commit. Always in this
+ * order, to avoid deadlocks.
+ */
+export async function lockReservation(trx: Knex.Transaction, id: string): Promise<void> {
+  await trx("tickets")
+    .select("id")
+    .where({ reservation_id: id })
+    .orderBy("id")
+    .forUpdate();
+  await trx("reservations").select("id").where({ id }).forUpdate();
 }
 
 /** Rejects with a 404 if there is none, or it is another user's. */

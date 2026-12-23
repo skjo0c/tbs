@@ -20,6 +20,9 @@ const defaults: AppDependencies = {
     get: async () => {
       throw new Error("No reservations were passed to serve()");
     },
+    cancel: async () => {
+      throw new Error("No reservations were passed to serve()");
+    },
   },
   payments: {
     confirm: async () => {

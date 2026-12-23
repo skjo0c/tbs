@@ -4,6 +4,7 @@ import { useEffect, useReducer, useState } from "react";
 import { Link, useParams } from "react-router";
 import {
   ApiError,
+  cancelHold,
   getReservation,
   isBadLink,
   isRefusal,
@@ -76,7 +77,9 @@ function Reservation({
   // Not yet known to be expired: it may have been paid for in time.
   const timeUp = status === "held" && !held;
   const { payment, pay } = usePayment(id);
-  const paying = payment.isPending;
+  const { cancellation, cancel } = useCancellation(id);
+  // Once it is cancelled or paid for, the page need not wait for the payment.
+  const paying = payment.isPending && status !== "cancelled" && status !== "confirmed";
   useRefreshWhen(id, timeUp);
   return (
     <>
@@ -95,7 +98,7 @@ function Reservation({
       )}
       {/* Always present, so that screen readers announce what appears in it. */}
       <div role="status">
-        {paying && !held && status !== "confirmed" && (
+        {paying && !held && (
           <p className="notice">
             The five minutes ran out during your payment. Waiting for its result…
           </p>
@@ -113,7 +116,10 @@ function Reservation({
         )}
         {status === "confirmed" && <p>Paid. These tickets are yours.</p>}
         {status === "cancelled" && (
-          <p>This reservation was cancelled. You were not charged.</p>
+          <p className="notice">
+            <strong>Cancelled.</strong> You gave up these tickets, so they are no
+            longer yours. Any charge for them is refunded.
+          </p>
         )}
       </div>
       <ul>
@@ -133,12 +139,26 @@ function Reservation({
       {held && payment.error && (
         <p role="alert">{describePaymentError(payment.error)}</p>
       )}
-      {(held || (paying && status !== "confirmed")) && (
+      {(held || paying) && (
         <PayForm
           totalCents={totalCents}
           paying={paying}
+          cancelling={cancellation.isPending}
           onPay={(outcome) => pay({ totalCents, outcome })}
         />
+      )}
+      {/* Once paid for, a cancel that had no clear answer did not happen. */}
+      {cancellation.error &&
+        (held || (status === "confirmed" && isRefusal(cancellation.error))) && (
+          <p role="alert">{describeCancelError(cancellation.error)}</p>
+        )}
+      {/* Offered during a payment too, whose charge is then refunded. */}
+      {held && (
+        <p>
+          <button type="button" disabled={cancellation.isPending} onClick={() => cancel()}>
+            {cancellation.isPending ? "Cancelling…" : "Cancel and give up these tickets"}
+          </button>
+        </p>
       )}
     </>
   );
@@ -188,6 +208,34 @@ function usePayment(id: string) {
   return { payment, pay: payment.mutate };
 }
 
+/** Cancels, and keeps the page's copy of the reservation up to date with the result. */
+function useCancellation(id: string) {
+  const user = useDemoUser();
+  const queryClient = useQueryClient();
+  const queryKey = reservationKey(user.id, id);
+  const cancellation = useMutation({
+    mutationFn: () => cancelHold(user.id, id),
+    // Fail at once when offline, rather than cancelling on reconnecting.
+    networkMode: "always",
+    onSuccess: async (cancelled) => {
+      // A refresh sent before the cancel would put the hold back.
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, cancelled);
+    },
+    onError: async () => {
+      await queryClient.cancelQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+  return { cancellation, cancel: cancellation.mutate };
+}
+
+/** For a cancel that failed while the tickets are still the user's. */
+function describeCancelError(error: Error): string {
+  if (isRefusal(error)) return `${error.message}.`;
+  return `There was no clear answer, so your reservation may or may not be cancelled. ${error.message}.`;
+}
+
 /** For a payment that failed while the tickets are still held. */
 function describePaymentError(error: Error): string {
   const code = error instanceof ApiError ? error.code : null;
@@ -207,12 +255,15 @@ function describePaymentError(error: Error): string {
 function PayForm({
   totalCents,
   paying,
+  cancelling,
   onPay,
 }: {
   totalCents: number;
   paying: boolean;
+  cancelling: boolean;
   onPay: (outcome: PaymentOutcome | undefined) => void;
 }) {
+  const disabled = paying || cancelling;
   const [outcome, setOutcome] = useState<PaymentOutcome | "">("");
   return (
     <form
@@ -226,7 +277,7 @@ function PayForm({
           Simulated payment{" "}
           <select
             value={outcome}
-            disabled={paying}
+            disabled={disabled}
             onChange={({ target }) => setOutcome(target.value as PaymentOutcome | "")}
           >
             <option value="">Leave it to chance</option>
@@ -235,7 +286,7 @@ function PayForm({
           </select>
         </label>
       </p>
-      <button type="submit" disabled={paying}>
+      <button type="submit" disabled={disabled}>
         {paying ? "Paying…" : `Pay ${formatPrice(totalCents)}`}
       </button>
     </form>

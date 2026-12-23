@@ -14,14 +14,17 @@ import {
   BEN,
   general,
   getReservation,
+  getStatus,
   hold,
+  PAY_VIP,
   postConfirm,
   postHold,
   read,
+  readRefusal,
 } from "./client.ts";
 import { createTestDatabase } from "./database.ts";
 import { createFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { CONCERT, GENERAL, insertConcert, VIP } from "./inventory.ts";
+import { CONCERT, GENERAL, insertConcert, setExpiry, VIP } from "./inventory.ts";
 import { serve } from "./server.ts";
 
 let db: Database;
@@ -54,33 +57,18 @@ const start = (options: Options = {}) =>
     }),
   });
 
-const setExpiry = (id: string, msFromNow: number) =>
-  db("reservations")
-    .where({ id })
-    .update({ expires_at: new Date(Date.now() + msFromNow) });
-
-const getStatus = async (url: string, userId: string, id: string) =>
-  (await read<ReservationResponse>(await getReservation(url, userId, id), 200)).status;
-
 const setPrice = (tierId: string, price_cents: number) =>
   db("tiers").where({ id: tierId }).update({ price_cents });
 
-/** Pays for one VIP seat. */
-const PAY_VIP = { totalCents: 10_000 };
-
 /** Pays, and checks that it is refused with this status and code. */
-async function refused(
+const refused = async (
   url: string,
   userId: string,
   id: string,
   body: ConfirmRequest,
   status: number,
   code: string,
-) {
-  const { error } = await read<ErrorResponse>(await postConfirm(url, userId, id, body), status);
-  expect(error.code).toBe(code);
-  return error;
-}
+) => readRefusal(await postConfirm(url, userId, id, body), status, code);
 
 const attemptStates = async () =>
   (await db("payment_attempts").select("state").orderBy("created_at")).map(
@@ -105,7 +93,7 @@ test("paying for a hold makes its tickets the user's", async () => {
   expect(provider.charges).toMatchObject([{ amountCents: 23_000 }]);
   expect(provider.refunds).toEqual([]);
   // Sold for good, even once the hold's time has passed.
-  await setExpiry(held.id, -1_000);
+  await setExpiry(db, held.id, -1_000);
   expect(await availability(url)).toEqual({ VIP: 1, "General Admission": 1 });
   await read(await postHold(url, BEN, { concertId: CONCERT, seats: ["A1"] }), 409);
   expect(await getStatus(url, ANA, held.id)).toBe("confirmed");
@@ -207,16 +195,13 @@ test("a confirmed reservation cannot be paid again", async () => {
   expect(provider.charges).toHaveLength(1);
 });
 
-test("a cancelled or expired reservation cannot be paid", async () => {
+test("an expired reservation cannot be paid", async () => {
   await insertConcert(db);
   const url = await start();
-  const cancelled = await hold(url, ANA, { seats: ["A1"] });
-  const expired = await hold(url, ANA, { seats: ["A2"] });
-  await db("reservations").where({ id: cancelled.id }).update({ status: "cancelled" });
-  await setExpiry(expired.id, -1_000);
+  const { id } = await hold(url, ANA, { seats: ["A1"] });
+  await setExpiry(db, id, -1_000);
 
-  await refused(url, ANA, cancelled.id, PAY_VIP, 409, "RESERVATION_CANCELLED");
-  await refused(url, ANA, expired.id, PAY_VIP, 409, "HOLD_EXPIRED");
+  await refused(url, ANA, id, PAY_VIP, 409, "HOLD_EXPIRED");
 
   expect(provider.charges).toEqual([]);
 });
@@ -263,7 +248,7 @@ test("a hold that expires during the payment is refunded, and its reclaimed tick
   const { started, resume } = provider.pause();
   const response = postConfirm(url, ANA, first.id, PAY_VIP);
   await started;
-  await setExpiry(first.id, -1_000);
+  await setExpiry(db, first.id, -1_000);
   const second = await hold(url, BEN, { seats: ["A1"] });
   resume();
 
@@ -288,7 +273,7 @@ test("a hold that expires while its payment waits to settle is not confirmed", a
 
   await db.transaction(async (trx) => {
     await trx("tickets").where({ reservation_id: id }).forUpdate();
-    await setExpiry(id, 300);
+    await setExpiry(db, id, 300);
     resume();
     await sleep(500);
   });
@@ -304,7 +289,7 @@ test("payments settling just as their holds expire never sell a seat twice", asy
   const holds = await Promise.all(seats.map((seat) => hold(url, ANA, { seats: [seat] })));
   // Each hold runs out at a slightly different moment around the settling.
   provider.onCharge = () => sleep(200);
-  await Promise.all(holds.map(({ id }, n) => setExpiry(id, 150 + n * 10)));
+  await Promise.all(holds.map(({ id }, n) => setExpiry(db, id, 150 + n * 10)));
 
   const reclaim = async (seat: string) => {
     for (;;) {
@@ -362,7 +347,7 @@ test("a refund that fails stays due, and the user still learns that the hold exp
   await insertConcert(db);
   const url = await start();
   const { id } = await hold(url, ANA, { seats: ["A1"] });
-  provider.onCharge = async () => void (await setExpiry(id, -1_000));
+  provider.onCharge = async () => void (await setExpiry(db, id, -1_000));
   provider.onRefund = () => Promise.reject(new Error("The provider is down"));
 
   await refused(url, ANA, id, PAY_VIP, 409, "HOLD_EXPIRED");

@@ -75,8 +75,8 @@ export interface ReservationItem {
 }
 
 /**
- * `POST /reservations`, `GET /reservations/:id` and
- * `POST /reservations/:id/confirm`. Items are dearest first.
+ * `POST /reservations`, `GET /reservations/:id`, `POST /reservations/:id/confirm`
+ * and `POST /reservations/:id/cancel`. Items are dearest first.
  */
 export interface ReservationResponse {
   id: string;
