@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ErrorResponse, ReservationResponse } from "@tbs/shared";
+import type { ReservationResponse } from "@tbs/shared";
 import { pino } from "pino";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createConcerts } from "../src/concerts.ts";
@@ -12,15 +12,18 @@ import {
   BEN,
   general,
   getReservation,
+  getStatus,
   hold,
+  PAY_VIP,
   postCancel,
   postConfirm,
   postHold,
   read,
+  readRefusal,
 } from "./client.ts";
 import { createTestDatabase } from "./database.ts";
 import { createFakeProvider, type FakeProvider } from "./fake-provider.ts";
-import { CONCERT, insertConcert } from "./inventory.ts";
+import { CONCERT, insertConcert, setExpiry } from "./inventory.ts";
 import { serve } from "./server.ts";
 
 let db: Database;
@@ -40,24 +43,6 @@ const start = () =>
     reservations: createReservations({ db }),
     payments: createPayments({ db, provider, logger: pino({ level: "silent" }) }),
   });
-
-const setExpiry = (id: string, msFromNow: number) =>
-  db("reservations")
-    .where({ id })
-    .update({ expires_at: new Date(Date.now() + msFromNow) });
-
-const getStatus = async (url: string, userId: string, id: string) =>
-  (await read<ReservationResponse>(await getReservation(url, userId, id), 200)).status;
-
-/** Pays for one VIP seat. */
-const PAY_VIP = { totalCents: 10_000 };
-
-/** Checks that a request was refused with this status and code. */
-async function refused(response: Promise<Response>, status: number, code: string) {
-  const { error } = await read<ErrorResponse>(await response, status);
-  expect(error.code).toBe(code);
-  return error;
-}
 
 test("cancelling a hold puts its tickets back on sale at once", async () => {
   await insertConcert(db);
@@ -82,7 +67,7 @@ test("a confirmed reservation cannot be cancelled", async () => {
   const { id } = await hold(url, ANA, { seats: ["A1"] });
   await read(await postConfirm(url, ANA, id, PAY_VIP), 200);
 
-  const { message } = await refused(postCancel(url, ANA, id), 409, "ALREADY_CONFIRMED");
+  const { message } = await readRefusal(await postCancel(url, ANA, id), 409, "ALREADY_CONFIRMED");
 
   expect(message).toContain("cannot be cancelled");
   expect(await getStatus(url, ANA, id)).toBe("confirmed");
@@ -97,7 +82,7 @@ test("cancelling again is refused, and leaves the tickets' next hold alone", asy
   await read(await postCancel(url, ANA, first.id), 200);
   const second = await hold(url, BEN, { seats: ["A1"] });
 
-  await refused(postCancel(url, ANA, first.id), 409, "RESERVATION_CANCELLED");
+  await readRefusal(await postCancel(url, ANA, first.id), 409, "RESERVATION_CANCELLED");
 
   expect(await getStatus(url, BEN, second.id)).toBe("held");
   expect(await availability(url)).toMatchObject({ VIP: 2 });
@@ -107,9 +92,9 @@ test("an expired hold cannot be cancelled", async () => {
   await insertConcert(db);
   const url = await start();
   const { id } = await hold(url, ANA, { seats: ["A1"] });
-  await setExpiry(id, -1_000);
+  await setExpiry(db, id, -1_000);
 
-  await refused(postCancel(url, ANA, id), 409, "HOLD_EXPIRED");
+  await readRefusal(await postCancel(url, ANA, id), 409, "HOLD_EXPIRED");
 
   expect(await getStatus(url, ANA, id)).toBe("expired");
 });
@@ -122,13 +107,13 @@ test("a hold that expires while its cancel waits for the tickets is not cancelle
   // Returned in an object, so that the transaction does not wait for it.
   const { response } = await db.transaction(async (trx) => {
     await trx("tickets").where({ reservation_id: id }).forUpdate();
-    await setExpiry(id, 300);
+    await setExpiry(db, id, 300);
     const response = postCancel(url, ANA, id);
     await sleep(500);
     return { response };
   });
 
-  await refused(response, 409, "HOLD_EXPIRED");
+  await readRefusal(await response, 409, "HOLD_EXPIRED");
 });
 
 test("another user's hold cannot be cancelled", async () => {
@@ -136,7 +121,7 @@ test("another user's hold cannot be cancelled", async () => {
   const url = await start();
   const { id } = await hold(url, ANA, { seats: ["A1"] });
 
-  await refused(postCancel(url, BEN, id), 404, "RESERVATION_NOT_FOUND");
+  await readRefusal(await postCancel(url, BEN, id), 404, "RESERVATION_NOT_FOUND");
 
   expect(await getStatus(url, ANA, id)).toBe("held");
   expect(await availability(url)).toMatchObject({ VIP: 2 });
@@ -148,7 +133,7 @@ test("a cancelled reservation cannot be paid for", async () => {
   const { id } = await hold(url, ANA, { seats: ["A1"] });
   await read(await postCancel(url, ANA, id), 200);
 
-  await refused(postConfirm(url, ANA, id, PAY_VIP), 409, "RESERVATION_CANCELLED");
+  await readRefusal(await postConfirm(url, ANA, id, PAY_VIP), 409, "RESERVATION_CANCELLED");
 
   expect(provider.charges).toEqual([]);
 });
@@ -166,7 +151,7 @@ test("cancelling during a payment frees the tickets at once and refunds the char
   const second = await hold(url, BEN, { seats: ["A1"] });
   resume();
 
-  const { message } = await refused(payment, 409, "RESERVATION_CANCELLED");
+  const { message } = await readRefusal(await payment, 409, "RESERVATION_CANCELLED");
   expect(message).toContain("refunded");
   expect(provider.refunds).toEqual([provider.charges[0]!.attemptId]);
   expect(await getStatus(url, ANA, first.id)).toBe("cancelled");
@@ -201,7 +186,7 @@ test("a parallel cancel and confirm have one winner", async () => {
       ? [cancelled[n]!, "ALREADY_CONFIRMED"]
       : [paid[n]!, "RESERVATION_CANCELLED"];
     expect(cancelled[n]!.status).toBe(won ? 409 : 200);
-    await refused(Promise.resolve(loser), 409, code);
+    await readRefusal(loser, 409, code);
     expect(await getStatus(url, ANA, id)).toBe(won ? "confirmed" : "cancelled");
     // A confirmed seat is sold, and a cancelled one is on sale.
     const next = await postHold(url, BEN, { concertId: CONCERT, seats: [seats[n]!] });

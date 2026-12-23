@@ -1,6 +1,7 @@
 import type {
   ConcertResponse,
   ConfirmRequest,
+  ErrorResponse,
   HoldRequest,
   ReservationResponse,
 } from "@tbs/shared";
@@ -26,6 +27,16 @@ export async function read<T>(response: Response, status: number): Promise<T> {
   return body as T;
 }
 
+/** Checks that a request was refused with this status and code. */
+export async function readRefusal(response: Response, status: number, code: string) {
+  const { error } = await read<ErrorResponse>(response, status);
+  expect(error.code).toBe(code);
+  return error;
+}
+
+export const getStatus = async (url: string, userId: string, id: string) =>
+  (await read<ReservationResponse>(await getReservation(url, userId, id), 200)).status;
+
 export const hold = async (
   url: string,
   userId: string,
@@ -47,6 +58,9 @@ export async function availability(url: string) {
   );
   return Object.fromEntries(tiers.map(({ name, available }) => [name, available]));
 }
+
+/** Pays for one VIP seat. */
+export const PAY_VIP = { totalCents: 10_000 };
 
 export const postConfirm = (
   url: string,

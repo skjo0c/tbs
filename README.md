@@ -16,8 +16,8 @@ npm run dev
 ```
 
 Open <http://localhost:5174>. It lists the upcoming concerts; open one to choose tickets, hold them for five
-minutes, and pay or cancel. The payment is simulated: choose its result on the checkout page, or leave it to chance, where
-`PAYMENT_DECLINE_RATE` sets how often it is declined. The API is on port 3001, and
+minutes, and pay or cancel. The payment is simulated: choose its result on the checkout page, or leave it to chance,
+where `PAYMENT_DECLINE_RATE` sets how often it is declined. The API is on port 3001, and
 <http://localhost:3001/health> shows whether it can reach the database.
 
 To race two users, open the same concert in two tabs and pick a different demo user in each. There is no login: the API

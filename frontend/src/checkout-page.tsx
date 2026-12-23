@@ -143,13 +143,15 @@ function Reservation({
         <PayForm
           totalCents={totalCents}
           paying={paying}
-          disabled={paying || cancellation.isPending}
+          cancelling={cancellation.isPending}
           onPay={(outcome) => pay({ totalCents, outcome })}
         />
       )}
-      {(held || status === "confirmed") && cancellation.error && (
-        <p role="alert">{describeCancelError(cancellation.error)}</p>
-      )}
+      {/* Once paid for, a cancel that had no clear answer did not happen. */}
+      {cancellation.error &&
+        (held || (status === "confirmed" && isRefusal(cancellation.error))) && (
+          <p role="alert">{describeCancelError(cancellation.error)}</p>
+        )}
       {/* Offered during a payment too, whose charge is then refunded. */}
       {held && (
         <p>
@@ -231,7 +233,7 @@ function useCancellation(id: string) {
 /** For a cancel that failed while the tickets are still the user's. */
 function describeCancelError(error: Error): string {
   if (isRefusal(error)) return `${error.message}.`;
-  return `There was no clear answer, so your tickets may or may not be cancelled. ${error.message}.`;
+  return `There was no clear answer, so your reservation may or may not be cancelled. ${error.message}.`;
 }
 
 /** For a payment that failed while the tickets are still held. */
@@ -253,14 +255,15 @@ function describePaymentError(error: Error): string {
 function PayForm({
   totalCents,
   paying,
-  disabled,
+  cancelling,
   onPay,
 }: {
   totalCents: number;
   paying: boolean;
-  disabled: boolean;
+  cancelling: boolean;
   onPay: (outcome: PaymentOutcome | undefined) => void;
 }) {
+  const disabled = paying || cancelling;
   const [outcome, setOutcome] = useState<PaymentOutcome | "">("");
   return (
     <form
