@@ -59,20 +59,38 @@ export const getConcerts = (signal: AbortSignal) =>
 export const getConcert = (id: string, signal: AbortSignal) =>
   request<ConcertResponse>(`/concerts/${encodeURIComponent(id)}`, { signal });
 
+export const concertKey = (id: string) => ["concerts", id];
+
+export const reservationKey = (userId: string, id: string) => [
+  "reservations",
+  userId,
+  id,
+];
+
 export interface TimedReservation {
   reservation: ReservationResponse;
-  /** When the hold runs out, on this page's `performance.now()` clock. */
-  deadline: number;
+  /** Milliseconds until the hold runs out. Never negative. */
+  msLeft: () => number;
 }
 
 /**
- * Turns the expiry into a time on the page's own steady clock, using only the
- * server's times, so that a wrong browser clock does not matter.
+ * Counts down from the server's own times, so a wrong browser clock does not
+ * matter. Of the two clocks that measure the time since, the steady one can
+ * stop while the computer sleeps and the other can be adjusted. The larger is
+ * used, so that a hold that has run out is not shown as live.
  */
 function timed(reservation: ReservationResponse): TimedReservation {
-  const msLeft =
+  const msAtReceipt =
     Date.parse(reservation.expiresAt) - Date.parse(reservation.serverNow);
-  return { reservation, deadline: performance.now() + msLeft };
+  const steady = performance.now();
+  const wall = Date.now();
+  return {
+    reservation,
+    msLeft: () => {
+      const elapsed = Math.max(performance.now() - steady, Date.now() - wall);
+      return Math.max(0, msAtReceipt - elapsed);
+    },
+  };
 }
 
 export const getReservation = async (

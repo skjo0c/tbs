@@ -3,14 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
+  concertKey,
   getConcert,
   holdTickets,
   isBadLink,
   isRefusal,
+  reservationKey,
   retryUnlessBadLink,
   shortfallOf,
 } from "./api.ts";
-import { reservationKey } from "./checkout-page.tsx";
 import { useDemoUser } from "./demo-user.tsx";
 import { formatDateTime, formatPrice } from "./format.ts";
 import { LoadError } from "./load-error.tsx";
@@ -46,7 +47,7 @@ export function ConcertPage() {
 
 function ConcertLoader({ id }: { id: string }) {
   const query = useQuery({
-    queryKey: ["concerts", id],
+    queryKey: concertKey(id),
     queryFn: ({ signal }) => getConcert(id, signal),
     refetchInterval: ({ state }) => (isBadLink(state.error) ? false : REFRESH_MS),
     retry: retryUnlessBadLink,
@@ -73,9 +74,12 @@ function Concert({ concert }: { concert: ConcertResponse }) {
   const [selection, setSelection] = useState(emptySelection);
   const [messages, setMessages] = useState<string[]>([]);
 
-  const lose = (shortfall: HoldShortfall) => {
+  const deselectLost = (shortfall: HoldShortfall) => {
     setSelection((current) => dropShortfall(current, shortfall));
-    setMessages((current) => [...current, ...describeShortfall(shortfall)]);
+    // A refresh and a failed hold can both report the same loss.
+    setMessages((current) => [
+      ...new Set([...current, ...describeShortfall(shortfall)]),
+    ]);
   };
 
   // Each refresh that changed something is checked against the selection once.
@@ -85,7 +89,7 @@ function Concert({ concert }: { concert: ConcertResponse }) {
     setChecked(concert);
     // The page already says why a closed concert loses everything.
     if (concert.closed) setSelection(emptySelection);
-    else lose(findShortfall(selection, concert.tiers));
+    else deselectLost(findShortfall(selection, concert.tiers));
   }
 
   const user = useDemoUser();
@@ -105,8 +109,8 @@ function Concert({ concert }: { concert: ConcertResponse }) {
       },
       onError: (error) => {
         const shortfall = shortfallOf(error);
-        if (shortfall) lose(shortfall);
-        void queryClient.invalidateQueries({ queryKey: ["concerts", concert.id] });
+        if (shortfall) deselectLost(shortfall);
+        void queryClient.invalidateQueries({ queryKey: concertKey(concert.id) });
       },
     });
 
@@ -253,15 +257,14 @@ function SelectionSummary({
   holding: boolean;
   onHold: () => void;
 }) {
-  const quantity = totalQuantity(tiers, selection);
+  const total = totalQuantity(tiers, selection);
   const chosen = tiers
     .map((tier) => ({ tier, ...selectedIn(tier, selection) }))
     .filter(({ quantity }) => quantity > 0);
   return (
     <section aria-label="Your selection">
       <p>
-        {quantity} of up to {MAX_TICKETS_PER_CONCERT}{" "}
-        tickets selected
+        {total} of up to {MAX_TICKETS_PER_CONCERT} tickets selected
       </p>
       {chosen.map(({ tier, seats, quantity }) => (
         <p key={tier.id}>
@@ -274,7 +277,7 @@ function SelectionSummary({
         <strong>Total: {formatPrice(totalCents(tiers, selection))}</strong>{" "}
         Selecting tickets does not reserve them until you press Hold.
       </p>
-      <button type="button" disabled={holding || quantity === 0} onClick={onHold}>
+      <button type="button" disabled={holding || total === 0} onClick={onHold}>
         {holding ? "Holding…" : "Hold for five minutes"}
       </button>
     </section>

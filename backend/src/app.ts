@@ -8,7 +8,7 @@ import express, { type Express, type Request } from "express";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { Concerts } from "./concerts.ts";
-import { ApiError, errorHandler, unknownRouteHandler } from "./errors.ts";
+import { errorHandler, invalidRequest, unknownRouteHandler } from "./errors.ts";
 import type { Health } from "./health.ts";
 import { logRequests } from "./request-log.ts";
 import type { Reservations } from "./reservations.ts";
@@ -102,11 +102,7 @@ function parse<T extends z.ZodType>(
 ): z.output<T> {
   const result = schema.safeParse(value);
   if (!result.success) {
-    throw new ApiError(
-      400,
-      "INVALID_REQUEST",
-      message ?? z.prettifyError(result.error),
-    );
+    throw invalidRequest(message ?? z.prettifyError(result.error));
   }
   return result.data;
 }

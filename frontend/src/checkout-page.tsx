@@ -1,19 +1,18 @@
-import type { ReservationResponse } from "@tbs/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer } from "react";
 import { Link, useParams } from "react-router";
-import { getReservation, isBadLink, retryUnlessBadLink } from "./api.ts";
+import {
+  getReservation,
+  isBadLink,
+  reservationKey,
+  retryUnlessBadLink,
+  type TimedReservation,
+} from "./api.ts";
 import { useDemoUser } from "./demo-user.tsx";
 import { formatCountdown, formatDateTime, formatPrice } from "./format.ts";
 import { LoadError } from "./load-error.tsx";
 
 const REFRESH_MS = 15_000;
-
-export const reservationKey = (userId: string, id: string) => [
-  "reservations",
-  userId,
-  id,
-];
 
 export function CheckoutPage() {
   const { id = "" } = useParams();
@@ -65,12 +64,9 @@ function ReservationLoader({ id }: { id: string }) {
 
 function Reservation({
   reservation: { status, concert, items, totalCents },
-  deadline,
-}: {
-  reservation: ReservationResponse;
-  deadline: number;
-}) {
-  const msLeft = useMsUntil(deadline);
+  msLeft: readMsLeft,
+}: TimedReservation) {
+  const msLeft = useTicking(readMsLeft);
   const held = status === "held" && msLeft > 0;
   const expired = status === "expired" || (status === "held" && !held);
   return (
@@ -117,15 +113,16 @@ function Reservation({
   );
 }
 
-/** Milliseconds until a `performance.now()` time, updated as they pass. Never negative. */
-function useMsUntil(deadline: number): number {
-  const [now, setNow] = useState(() => performance.now());
-  const over = now >= deadline;
+/** Rereads a countdown as it runs, until it reaches zero. */
+function useTicking(readMsLeft: () => number): number {
+  const [, rerender] = useReducer((ticks: number) => ticks + 1, 0);
+  const msLeft = readMsLeft();
+  const over = msLeft === 0;
   useEffect(() => {
     if (over) return;
     // More often than each second, so that no second is skipped.
-    const timer = setInterval(() => setNow(performance.now()), 250);
+    const timer = setInterval(rerender, 250);
     return () => clearInterval(timer);
   }, [over]);
-  return Math.max(0, deadline - now);
+  return msLeft;
 }

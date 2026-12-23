@@ -29,7 +29,11 @@ afterAll(() => db.destroy());
 /** A second concert, with one seat, Z1, and an unseated tier. */
 async function insertOtherConcert() {
   const concert_id = OTHER_CONCERT;
-  await db("concerts").insert({ id: concert_id, name: "Other", starts_at: new Date(Date.now() + FIVE_MINUTES) });
+  await db("concerts").insert({
+    id: concert_id,
+    name: "Other",
+    starts_at: new Date(Date.now() + 60 * 60_000),
+  });
   const seatedTier = randomUUID();
   await db("tiers").insert([
     { id: seatedTier, concert_id, name: "VIP", price_cents: 1, seated: true },

@@ -8,7 +8,7 @@ import type { Knex } from "knex";
 import { concertNotFound, toSummary } from "./concerts.ts";
 import type { Database } from "./db/database.ts";
 import { clockTime, secondsFromNow, ticketIsFree } from "./db/sql.ts";
-import { ApiError } from "./errors.ts";
+import { ApiError, invalidRequest } from "./errors.ts";
 import { compareSeatLabels } from "./seat-order.ts";
 
 const HOLD_SECONDS = 5 * 60;
@@ -110,9 +110,6 @@ async function checkRequest(
   }
   return tiers;
 }
-
-const invalidRequest = (message: string) =>
-  new ApiError(400, "INVALID_REQUEST", message);
 
 const without = (labels: string[], rows: { seat_label: string | null }[]) => {
   const found = new Set(rows.map(({ seat_label }) => seat_label));

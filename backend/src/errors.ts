@@ -20,6 +20,9 @@ export class ApiError extends Error {
   }
 }
 
+export const invalidRequest = (message: string) =>
+  new ApiError(400, "INVALID_REQUEST", message);
+
 export const unknownRouteHandler: RequestHandler = (req) => {
   throw new ApiError(404, "NOT_FOUND", `No route for ${req.method} ${req.path}`);
 };
