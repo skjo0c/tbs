@@ -11,8 +11,10 @@ import {
   general,
   getReservation,
   hold,
+  postCancel,
   postHold,
   read,
+  readRefusal,
 } from "./client.ts";
 import { createTestDatabase } from "./database.ts";
 import { CONCERT, GENERAL, insertConcert, VIP } from "./inventory.ts";
@@ -270,6 +272,74 @@ test("a hold is expired once its time is up, and its tickets can be claimed at o
       { tierId: GENERAL, quantity: 4, seats: [] },
     ],
   });
+});
+
+test("a hold that would exceed 10 tickets for the concert is refused, across tiers", async () => {
+  await insertConcert(db, { generalTickets: 20 });
+  const url = await start();
+  await hold(url, ANA, { seats: ["A1", "A2"], ...general(3) });
+  await hold(url, ANA, general(3));
+
+  const error = await readRefusal(
+    await postHold(url, ANA, { concertId: CONCERT, seats: ["A10"], ...general(2) }),
+    409,
+    "LIMIT_EXCEEDED",
+  );
+
+  expect(error.details).toEqual({ limit: 10, alreadyHas: 8 });
+  expect(await availability(url)).toEqual({ VIP: 1, "General Admission": 14 });
+  // Exactly 10 is allowed.
+  await hold(url, ANA, { seats: ["A10"], ...general(1) });
+});
+
+test("the limit is checked before availability, even for a single request", async () => {
+  await insertConcert(db);
+  const url = await start();
+  await hold(url, BEN, { seats: ["A1"] });
+
+  const error = await readRefusal(
+    await postHold(url, ANA, { concertId: CONCERT, seats: ["A1"], ...general(10) }),
+    409,
+    "LIMIT_EXCEEDED",
+  );
+
+  expect(error.details).toEqual({ limit: 10, alreadyHas: 0 });
+});
+
+test("cancelled and expired reservations do not count towards the limit", async () => {
+  await insertConcert(db, { generalTickets: 30 });
+  const url = await start();
+  const cancelled = await hold(url, ANA, general(6));
+  await read(await postCancel(url, ANA, cancelled.id), 200);
+  const expired = await hold(url, ANA, general(6));
+  await expire(expired.id);
+
+  await hold(url, ANA, general(10));
+});
+
+test("the limit is separate for each user and concert", async () => {
+  await insertConcert(db, { generalTickets: 20 });
+  await insertOtherConcert();
+  const url = await start();
+  await hold(url, ANA, general(10));
+
+  await hold(url, BEN, general(10));
+  await read(await postHold(url, ANA, { concertId: OTHER_CONCERT, seats: ["Z1"] }), 201);
+});
+
+test("parallel holds by one user never exceed the limit", async () => {
+  await insertConcert(db, { vipSeats: [], generalTickets: 100 });
+  const url = await start();
+
+  const responses = await Promise.all(
+    Array.from({ length: 20 }, () =>
+      postHold(url, ANA, { concertId: CONCERT, ...general(3) }),
+    ),
+  );
+
+  const statuses = responses.map(({ status }) => status);
+  expect(statuses.sort()).toEqual([...Array(3).fill(201), ...Array(17).fill(409)]);
+  expect(await availability(url)).toMatchObject({ "General Admission": 91 });
 });
 
 test("a seat that another request is claiming fails fast", async () => {

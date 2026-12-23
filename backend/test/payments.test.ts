@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ConfirmRequest, ErrorResponse, ReservationResponse } from "@tbs/shared";
 import type { Knex } from "knex";
@@ -286,14 +287,18 @@ test("payments settling just as their holds expire never sell a seat twice", asy
   const seats = Array.from({ length: 40 }, (_, n) => `A${n + 1}`);
   await insertConcert(db, { vipSeats: seats, generalTickets: 0 });
   const url = await start();
-  const holds = await Promise.all(seats.map((seat) => hold(url, ANA, { seats: [seat] })));
+  // A user for each seat, because of the limit on tickets for one user.
+  const users = seats.map(() => randomUUID());
+  const holds = await Promise.all(
+    seats.map((seat, n) => hold(url, users[n]!, { seats: [seat] })),
+  );
   // Each hold runs out at a slightly different moment around the settling.
   provider.onCharge = () => sleep(200);
-  await Promise.all(holds.map(({ id }, n) => setExpiry(db, id, 150 + n * 10)));
+  await Promise.all(holds.map(({ id }, n) => setExpiry(db, id, 150 + n * 40)));
 
   const reclaim = async (seat: string) => {
     for (;;) {
-      const response = await postHold(url, BEN, { concertId: CONCERT, seats: [seat] });
+      const response = await postHold(url, randomUUID(), { concertId: CONCERT, seats: [seat] });
       if (response.status === 201) return true;
       const listed = await db("tickets").where({ seat_label: seat, status: "sold" }).first();
       if (listed) return false;
@@ -301,7 +306,7 @@ test("payments settling just as their holds expire never sell a seat twice", asy
     }
   };
   const [paid, reclaimed] = await Promise.all([
-    Promise.all(holds.map(({ id }) => postConfirm(url, ANA, id, PAY_VIP))),
+    Promise.all(holds.map(({ id }, n) => postConfirm(url, users[n]!, id, PAY_VIP))),
     Promise.all(seats.map(reclaim)),
   ]);
 
@@ -393,6 +398,53 @@ test.each([
 
   expect(confirmed.status).toBe("confirmed");
   expect(provider.refunds).toEqual([]);
+});
+
+test("confirmed tickets count towards the limit, even once the hold's time has passed", async () => {
+  await insertConcert(db, { generalTickets: 20 });
+  const url = await start();
+  const { id } = await hold(url, ANA, general(9));
+  await read(await postConfirm(url, ANA, id, { totalCents: 9_000 }), 200);
+  await setExpiry(db, id, -1_000);
+
+  const error = await readRefusal(
+    await postHold(url, ANA, { concertId: CONCERT, ...general(2) }),
+    409,
+    "LIMIT_EXCEEDED",
+  );
+
+  expect(error.details).toEqual({ limit: 10, alreadyHas: 9 });
+});
+
+test("a payment settling as its hold expires cannot let another hold exceed the limit", async () => {
+  await insertConcert(db, { generalTickets: 20 });
+  const { broken, paymentsDb } = breakable();
+  const url = await start({ paymentsDb });
+  const { id } = await hold(url, ANA, general(10));
+  const settled = Promise.withResolvers<void>();
+  const expired = Promise.withResolvers<void>();
+  provider.onCharge = async () => {
+    // Settles while the hold is live, but commits only after it has expired.
+    broken.transaction = ((work: (trx: Knex.Transaction) => Promise<unknown>) =>
+      db.transaction(async (trx) => {
+        await setExpiry(db, id, 300);
+        const result = await work(trx);
+        settled.resolve();
+        await expired.promise;
+        await sleep(200);
+        return result;
+      })) as unknown as Database["transaction"];
+  };
+
+  const payment = postConfirm(url, ANA, id, { totalCents: 10_000 });
+  await settled.promise;
+  await sleep(350);
+  const parallel = postHold(url, ANA, { concertId: CONCERT, ...general(1) });
+  expired.resolve();
+
+  await read(await payment, 200);
+  const error = await readRefusal(await parallel, 409, "LIMIT_EXCEEDED");
+  expect(error.details).toEqual({ limit: 10, alreadyHas: 10 });
 });
 
 test("a payment that could not be settled is refunded, and the hold stays payable", async () => {

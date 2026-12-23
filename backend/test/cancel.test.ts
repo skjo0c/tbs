@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ReservationResponse } from "@tbs/shared";
 import { pino } from "pino";
@@ -163,16 +164,20 @@ test("a parallel cancel and confirm have one winner", async () => {
   const seats = Array.from({ length: 40 }, (_, n) => `A${n + 1}`);
   await insertConcert(db, { vipSeats: seats, generalTickets: 0 });
   const url = await start();
-  const holds = await Promise.all(seats.map((seat) => hold(url, ANA, { seats: [seat] })));
+  // A user for each seat, because of the limit on tickets for one user.
+  const users = seats.map(() => randomUUID());
+  const holds = await Promise.all(
+    seats.map((seat, n) => hold(url, users[n]!, { seats: [seat] })),
+  );
   provider.onCharge = () => sleep(200);
 
   // Each cancel comes at a slightly different moment around the settling.
   const [paid, cancelled] = await Promise.all([
-    Promise.all(holds.map(({ id }) => postConfirm(url, ANA, id, PAY_VIP))),
+    Promise.all(holds.map(({ id }, n) => postConfirm(url, users[n]!, id, PAY_VIP))),
     Promise.all(
       holds.map(async ({ id }, n) => {
         await sleep(100 + n * 10);
-        return postCancel(url, ANA, id);
+        return postCancel(url, users[n]!, id);
       }),
     ),
   ]);
@@ -187,9 +192,12 @@ test("a parallel cancel and confirm have one winner", async () => {
       : [paid[n]!, "RESERVATION_CANCELLED"];
     expect(cancelled[n]!.status).toBe(won ? 409 : 200);
     await readRefusal(loser, 409, code);
-    expect(await getStatus(url, ANA, id)).toBe(won ? "confirmed" : "cancelled");
+    expect(await getStatus(url, users[n]!, id)).toBe(won ? "confirmed" : "cancelled");
     // A confirmed seat is sold, and a cancelled one is on sale.
-    const next = await postHold(url, BEN, { concertId: CONCERT, seats: [seats[n]!] });
+    const next = await postHold(url, randomUUID(), {
+      concertId: CONCERT,
+      seats: [seats[n]!],
+    });
     expect(next.status).toBe(won ? 409 : 201);
   }
   // Every charge either bought its seat or was returned.

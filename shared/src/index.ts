@@ -109,6 +109,14 @@ export interface HoldShortfall {
   tiers: ShortTier[];
 }
 
+/** The `details` of a `LIMIT_EXCEEDED` error. */
+export interface LimitExceeded {
+  /** The most tickets one user can have for a concert, across all its tiers. */
+  limit: number;
+  /** How many the user has now, held or confirmed. */
+  alreadyHas: number;
+}
+
 /** How the simulated payment should end. */
 export type PaymentOutcome = "success" | "decline";
 

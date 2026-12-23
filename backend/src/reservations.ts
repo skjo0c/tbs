@@ -1,17 +1,27 @@
 import type {
   HoldRequest,
   HoldShortfall,
+  LimitExceeded,
   ReservationResponse,
   ReservationStatus,
 } from "@tbs/shared";
 import type { Knex } from "knex";
 import { concertNotFound, toSummary } from "./concerts.ts";
 import type { Database } from "./db/database.ts";
-import { clockTime, itemPrice, secondsFromNow, ticketIsFree } from "./db/sql.ts";
+import {
+  clockTime,
+  itemPrice,
+  lockUserAndConcert,
+  secondsFromNow,
+  ticketIsFree,
+} from "./db/sql.ts";
 import { ApiError, invalidRequest } from "./errors.ts";
 import { compareSeatLabels } from "./seat-order.ts";
 
 const HOLD_SECONDS = 5 * 60;
+
+/** For one user, across all of a concert's tiers together. */
+const MAX_TICKETS_PER_CONCERT = 10;
 
 export interface Reservations {
   /** Holds every ticket asked for, or none of them. */
@@ -60,6 +70,7 @@ export function createReservations({ db }: { db: Database }): Reservations {
     hold: (userId, request) =>
       db.transaction(async (trx) => {
         const tiers = await checkRequest(trx, request);
+        await checkLimit(trx, userId, request);
         const tickets = await claim(trx, request, tiers);
         const id = await save(trx, userId, request.concertId, tickets);
         return readReservation(trx, userId, id);
@@ -134,6 +145,46 @@ const without = (labels: string[], rows: { seat_label: string | null }[]) => {
   const found = new Set(rows.map(({ seat_label }) => seat_label));
   return labels.filter((label) => !found.has(label));
 };
+
+/**
+ * Rejects a request that would take the user over the limit. Holds the lock on
+ * the user and concert from here on, so that parallel holds are counted.
+ */
+async function checkLimit(
+  trx: Knex.Transaction,
+  userId: string,
+  { concertId, seats, quantities }: Required<HoldRequest>,
+): Promise<void> {
+  // A query of its own, so that the count sees what was committed while it waited.
+  await lockUserAndConcert(trx, userId, concertId);
+  const counted: { total?: number | null } | undefined = await trx("reservations")
+    .join("reservation_items", "reservation_items.reservation_id", "reservations.id")
+    .where({ user_id: userId, concert_id: concertId })
+    .where((counts) =>
+      counts
+        .where({ status: "confirmed" })
+        .orWhere((held) =>
+          held.where({ status: "held" }).where("expires_at", ">", clockTime(trx)),
+        ),
+    )
+    .sum({ total: "quantity" })
+    .first();
+  const alreadyHas = counted?.total ?? 0;
+
+  const requested = quantities.reduce((sum, { quantity }) => sum + quantity, seats.length);
+  if (alreadyHas + requested > MAX_TICKETS_PER_CONCERT) {
+    throw new ApiError(409, "LIMIT_EXCEEDED", limitMessage(alreadyHas), {
+      details: { limit: MAX_TICKETS_PER_CONCERT, alreadyHas } satisfies LimitExceeded,
+    });
+  }
+}
+
+function limitMessage(alreadyHas: number): string {
+  const limit = `Each person can have up to ${MAX_TICKETS_PER_CONCERT} tickets for a concert`;
+  if (alreadyHas === 0) return limit;
+  const left = MAX_TICKETS_PER_CONCERT - alreadyHas;
+  return `${limit}. You already have ${alreadyHas}, so you can hold ${left === 0 ? "no" : left} more`;
+}
 
 /**
  * Locks every ticket asked for, or rejects with all that are missing. They
