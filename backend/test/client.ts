@@ -4,6 +4,7 @@ import type {
   ConfirmRequest,
   ErrorResponse,
   HoldRequest,
+  MyReservationsResponse,
   ReservationResponse,
 } from "@tbs/shared";
 import { expect } from "vitest";
@@ -21,6 +22,14 @@ export const postHold = (url: string, userId: string, body: unknown) =>
 
 export const getReservation = (url: string, userId: string, id: string) =>
   fetch(`${url}/reservations/${id}`, { headers: { "X-User-Id": userId } });
+
+export const listMine = async (url: string, userId: string) =>
+  (
+    await read<MyReservationsResponse>(
+      await fetch(`${url}/me/reservations`, { headers: { "X-User-Id": userId } }),
+      200,
+    )
+  ).reservations;
 
 export async function read<T>(response: Response, status: number): Promise<T> {
   const body = await response.json();

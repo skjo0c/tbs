@@ -23,6 +23,9 @@ const HOLD_SECONDS = 5 * 60;
 /** For one user, across all of a concert's tiers together. */
 const MAX_TICKETS_PER_CONCERT = 10;
 
+/** How many reservations a user's list goes back. */
+const MAX_LISTED = 50;
+
 export interface Reservations {
   /** Holds every ticket asked for, or none of them. */
   hold(
@@ -31,6 +34,8 @@ export interface Reservations {
   ): Promise<ReservationResponse>;
   /** Rejects with a 404 if there is none, or it is another user's. */
   get(userId: string, id: string): Promise<ReservationResponse>;
+  /** The user's latest reservations, newest first. */
+  listLatest(userId: string): Promise<ReservationResponse[]>;
   /** Gives up a hold, even during a payment, and puts its tickets back on sale. */
   cancel(userId: string, id: string): Promise<ReservationResponse>;
 }
@@ -58,6 +63,7 @@ interface ReservationRow {
 }
 
 interface ItemRow {
+  reservation_id: string;
   tier_id: string;
   tier_name: string;
   price_cents: number;
@@ -76,6 +82,16 @@ export function createReservations({ db }: { db: Database }): Reservations {
         return readReservation(trx, userId, id);
       }),
     get: (userId, id) => readReservation(db, userId, id),
+    listLatest: async (userId) =>
+      withItems(
+        db,
+        await reservationRows(db, userId)
+          .orderBy([
+            { column: "reservations.created_at", order: "desc" },
+            "reservations.id",
+          ])
+          .limit(MAX_LISTED),
+      ),
     cancel: (userId, id) =>
       db.transaction(async (trx) => {
         // First, so that nobody can lock another user's tickets.
@@ -316,7 +332,18 @@ export async function readReservation(
   userId: string,
   id: string,
 ): Promise<ReservationResponse> {
-  const row: ReservationRow | undefined = await db("reservations")
+  const rows: ReservationRow[] = await reservationRows(db, userId).where({
+    "reservations.id": id,
+  });
+  const [reservation] = await withItems(db, rows);
+  if (!reservation) {
+    throw new ApiError(404, "RESERVATION_NOT_FOUND", "There is no such reservation");
+  }
+  return reservation;
+}
+
+const reservationRows = (db: Knex, userId: string) =>
+  db("reservations")
     .join("concerts", "concerts.id", "reservations.concert_id")
     .select("reservations.id", "reservations.status", "reservations.expires_at", {
       server_now: clockTime(db),
@@ -324,21 +351,27 @@ export async function readReservation(
       concert_name: "concerts.name",
       concert_starts_at: "concerts.starts_at",
     })
-    .where({ "reservations.id": id, "reservations.user_id": userId })
-    .first();
-  if (!row) {
-    throw new ApiError(404, "RESERVATION_NOT_FOUND", "There is no such reservation");
-  }
+    .where({ "reservations.user_id": userId });
 
+/** Adds what each reservation chose, keeping their order. */
+async function withItems(
+  db: Knex,
+  rows: ReservationRow[],
+): Promise<ReservationResponse[]> {
   const items: ItemRow[] = await db("reservation_items")
     .join("tiers", "tiers.id", "reservation_items.tier_id")
-    .select("tier_id", "quantity", "seat_labels", {
+    .select("reservation_id", "tier_id", "quantity", "seat_labels", {
       price_cents: itemPrice(db),
       tier_name: "tiers.name",
     })
-    .where({ reservation_id: id })
+    .whereIn("reservation_id", rows.map(({ id }) => id))
     .orderBy([{ column: "price_cents", order: "desc" }, "tier_name"]);
+  return rows.map((row) =>
+    toResponse(row, items.filter(({ reservation_id }) => reservation_id === row.id)),
+  );
+}
 
+function toResponse(row: ReservationRow, items: ItemRow[]): ReservationResponse {
   return {
     id: row.id,
     status:
