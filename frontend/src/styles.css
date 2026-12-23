@@ -6,7 +6,7 @@ body {
 }
 
 .concerts,
-.bookings {
+.reservations {
   padding: 0;
   list-style: none;
 }
@@ -20,12 +20,12 @@ body {
   border-bottom: 1px solid #ddd;
 }
 
-.bookings > li {
+.reservations > li {
   padding: 1rem 0;
   border-bottom: 1px solid #ddd;
 }
 
-.bookings h2 {
+.reservations h2 {
   margin: 0;
   font-size: 1.25rem;
 }

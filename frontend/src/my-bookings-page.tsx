@@ -18,17 +18,17 @@ export function MyBookingsPage() {
         <Link to="/">All concerts</Link>
       </p>
       <h1>My bookings</h1>
-      <BookingList />
+      <ReservationList />
     </main>
   );
 }
 
-function BookingList() {
+function ReservationList() {
   const user = useDemoUser();
   const query = useQuery({
     queryKey: myReservationsKey(user.id),
     queryFn: ({ signal }) => getMyReservations(user.id, signal),
-    // Only a hold can still change: its price, or its status.
+    // Only a hold needs to be up to date: its price, and its status.
     refetchInterval: ({ state }) =>
       state.data?.some(({ reservation }) => reservation.status === "held")
         ? REFRESH_MS
@@ -42,29 +42,29 @@ function BookingList() {
         {(query.failureCount > 0 || query.isPaused) && (
           <p role="alert">Could not refresh. This list may be out of date.</p>
         )}
-        <Bookings bookings={query.data} />
+        <Reservations reservations={query.data} />
       </>
     );
   }
-  if (query.isPending) return <p role="status">Loading your bookings…</p>;
-  return <LoadError what="your bookings" query={query} />;
+  if (query.isPending) return <p role="status">Loading your reservations…</p>;
+  return <LoadError what="your reservations" query={query} />;
 }
 
-function Bookings({ bookings }: { bookings: TimedReservation[] }) {
+function Reservations({ reservations }: { reservations: TimedReservation[] }) {
   const user = useDemoUser();
-  if (bookings.length === 0) return <p>{user.name} has no bookings yet.</p>;
+  if (reservations.length === 0) return <p>{user.name} has no reservations yet.</p>;
   return (
-    <ul className="bookings">
-      {bookings.map((booking) => (
-        <li key={booking.reservation.id}>
-          <Booking {...booking} />
+    <ul className="reservations">
+      {reservations.map((timed) => (
+        <li key={timed.reservation.id}>
+          <Reservation {...timed} />
         </li>
       ))}
     </ul>
   );
 }
 
-function Booking({
+function Reservation({
   reservation: { id, status, concert, items, totalCents },
   msLeft,
 }: TimedReservation) {
