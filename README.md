@@ -1,0 +1,39 @@
+# Concert ticket booking
+
+Reserve and pay for concert tickets, such that the same ticket is never sold twice.
+
+## Run it
+
+You need Node 22.12 or later and Docker with Compose.
+
+```sh
+npm install
+cp .env.example .env
+npm run db:up        # starts Postgres on port 5433 and waits until it is ready
+npm run db:migrate
+npm run db:seed
+npm run dev
+```
+
+Open <http://localhost:5174>. The page shows whether the API (port 3001) and the database are connected.
+
+## Commands
+
+Run these from the root.
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Starts the API and the frontend, reloading on changes |
+| `npm test` | Runs the tests against `tbs_test`, never `tbs_dev`. Needs `npm run db:up` first |
+| `npm run typecheck` | Type-checks every package |
+| `npm run build` | Type-checks and builds every package |
+| `npm run db:up` / `npm run db:down` | Starts / stops Postgres, keeping its data |
+| `npm run db:migrate` | Applies new migrations to `tbs_dev` |
+| `npm run db:seed` | Loads the demo data into `tbs_dev` |
+| `npm run db:reset` | Empties `tbs_dev`, then migrates and seeds it again |
+
+## Layout
+
+- `backend`: the Express API. Migrations and seeds are in `backend/src/db`.
+- `frontend`: the React app. In development it reaches the API through Vite's `/api` proxy.
+- `shared`: the types of the HTTP API, used by both.

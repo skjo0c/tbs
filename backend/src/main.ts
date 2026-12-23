@@ -1,0 +1,48 @@
+import { pino } from "pino";
+import { createApp } from "./app.ts";
+import { loadServerConfig } from "./config.ts";
+import { createDatabase } from "./db/database.ts";
+import { createHealth } from "./health.ts";
+
+const SHUTDOWN_TIMEOUT_MS = 15_000;
+
+const config = loadServerConfig();
+const logger = pino({ level: config.LOG_LEVEL });
+const db = createDatabase({
+  url: config.DATABASE_URL,
+  poolSize: config.DATABASE_POOL_SIZE,
+  logger,
+});
+const app = createApp({ logger, health: createHealth({ db }) });
+
+const server = app.listen(config.PORT, (error) => {
+  if (error) {
+    logger.fatal({ err: error }, "could not start");
+    process.exit(1);
+  }
+  logger.info({ port: config.PORT }, "listening");
+});
+
+let stopping = false;
+
+/** Finishes open requests, then closes the database pool they were using. */
+async function shutdown(signal: string) {
+  if (stopping) return;
+  stopping = true;
+  logger.info({ signal }, "shutting down");
+  setTimeout(() => {
+    logger.error("requests did not finish in time, exiting anyway");
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS).unref();
+
+  // close() drops only the connections idle right now. Without this, one kept
+  // alive by a client would delay shutdown and could go on sending requests.
+  const closeIdle = setInterval(() => server.closeIdleConnections(), 50);
+  await new Promise((resolve) => server.close(resolve));
+  clearInterval(closeIdle);
+  await db.destroy();
+  logger.info("shut down");
+}
+
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

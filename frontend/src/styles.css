@@ -1,0 +1,14 @@
+body {
+  max-width: 60rem;
+  margin: 2rem auto;
+  padding: 0 1rem;
+  font-family: system-ui, sans-serif;
+}
+
+.up {
+  color: #14713d;
+}
+
+.down {
+  color: #b3261e;
+}
