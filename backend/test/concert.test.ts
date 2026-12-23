@@ -3,13 +3,17 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { createConcerts } from "../src/concerts.ts";
 import type { Database } from "../src/db/database.ts";
 import { createTestDatabase } from "./database.ts";
+import {
+  CONCERT,
+  GENERAL,
+  insertConcert as insertInventory,
+  VIP,
+} from "./inventory.ts";
 import { serve } from "./server.ts";
 
 const HOUR = 60 * 60_000;
-const CONCERT = "0b8f0c86-54a5-4d0c-9d0c-6d5f0a3b7e01";
-const VIP = "1c9f1d97-65b6-4e1d-8e1d-7e6f1b4c8f11";
-const GENERAL = "2dafe2a8-76c7-4f2e-9f2e-8f7a2c5d9a12";
 const RESERVATION = "3ebf03b9-87d8-4a3f-8a3f-9a8b3d6eab13";
+const USER = "4fc014ca-98e9-4b40-9b40-ab9c4e7fbc14";
 
 let db: Database;
 beforeAll(() => {
@@ -27,21 +31,15 @@ async function getConcert(url: string, id = CONCERT): Promise<ConcertResponse> {
   return (await response.json()) as ConcertResponse;
 }
 
-/** A concert with VIP seats A1, A2 and A10, and four General Admission tickets. */
-async function insertConcert(startsAt = new Date(Date.now() + HOUR)) {
-  await db("concerts").insert({ id: CONCERT, name: "Test", starts_at: startsAt });
-  await db("tiers").insert([
-    { id: GENERAL, concert_id: CONCERT, name: "General Admission", price_cents: 1_000, seated: false },
-    { id: VIP, concert_id: CONCERT, name: "VIP", price_cents: 10_000, seated: true },
-  ]);
-  await db("tickets").insert([
-    ...["A10", "A2", "A1"].map((seat_label) => ({
-      concert_id: CONCERT,
-      tier_id: VIP,
-      seat_label,
-    })),
-    ...Array.from({ length: 4 }, () => ({ concert_id: CONCERT, tier_id: GENERAL })),
-  ]);
+/** Also adds the reservation that owns whatever `take` takes. */
+async function insertConcert(startsAt?: Date) {
+  await insertInventory(db, startsAt && { startsAt });
+  await db("reservations").insert({
+    id: RESERVATION,
+    user_id: USER,
+    concert_id: CONCERT,
+    expires_at: new Date(Date.now() + HOUR),
+  });
 }
 
 const take = (seat_label: string, status: "held" | "sold") =>
