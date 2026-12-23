@@ -12,7 +12,7 @@ const defaults: AppDependencies = {
 
 /** Serves an app on a free port until the test ends, and returns its base URL. */
 export async function serve(
-  dependencies: Partial<AppDependencies> = {},
+  dependencies: Partial<AppDependencies>,
 ): Promise<string> {
   const app = createApp({ ...defaults, ...dependencies });
   const server = app.listen(0, "127.0.0.1");

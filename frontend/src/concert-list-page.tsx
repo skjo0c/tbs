@@ -14,21 +14,21 @@ export function ConcertListPage() {
 }
 
 function ConcertList() {
-  const concerts = useQuery({
+  const query = useQuery({
     queryKey: ["concerts"],
     queryFn: ({ signal }) => getConcerts(signal),
   });
 
   // Checked first, so that a failed refresh keeps the list already shown.
-  if (concerts.data) return <Concerts concerts={concerts.data.concerts} />;
-  if (concerts.isPending) return <p role="status">Loading concerts…</p>;
+  if (query.data) return <Concerts concerts={query.data.concerts} />;
+  if (query.isPending) return <p role="status">Loading concerts…</p>;
   return (
     <div role="alert">
-      <p>Could not load concerts. {concerts.error.message}.</p>
+      <p>Could not load concerts. {query.error.message}.</p>
       <button
         type="button"
-        disabled={concerts.isFetching}
-        onClick={() => concerts.refetch()}
+        disabled={query.isFetching}
+        onClick={() => query.refetch()}
       >
         Try again
       </button>
