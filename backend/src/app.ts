@@ -20,7 +20,7 @@ export interface AppDependencies {
   health: Health;
   concerts: Concerts;
   reservations: Reservations;
-  payments: Payments;
+  payments: Pick<Payments, "confirm">;
 }
 
 export function createApp({
