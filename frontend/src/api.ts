@@ -170,7 +170,7 @@ async function retryUnanswered<T>(send: () => Promise<T>): Promise<T> {
   return send();
 }
 
-/** Call once for each click. The retries share a key, so the work is done once. */
+/** The retries share a key, so the work is done once. */
 async function postOnce(userId: string, path: string, body: unknown) {
   const headers = { "Idempotency-Key": crypto.randomUUID() };
   // From the click, because a retry can get an answer first given to an earlier try.

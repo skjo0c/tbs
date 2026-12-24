@@ -306,7 +306,7 @@ async function readResult(
 
 /**
  * Ends an attempt that is in progress. Returns false if it had already ended.
- * Unless its result is saved too, this lets its idempotency key be used again.
+ * Unless its result is saved too, this lets a repeat of its request begin another.
  */
 async function finish(db: Knex, attemptId: string, state: AttemptState): Promise<boolean> {
   const changed = await db("payment_attempts")

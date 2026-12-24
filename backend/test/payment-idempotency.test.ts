@@ -357,3 +357,21 @@ test("a repeat finds the decline whose answer was lost after it was saved", asyn
 
   expect(provider.charges).toHaveLength(1);
 });
+
+test("a key whose payment timed out is still a 422 for a different payment", async () => {
+  const { url } = await start({ timeoutMs: 50 });
+  const first = await hold(url, ANA, { seats: ["A1"] });
+  const second = await hold(url, ANA, { seats: ["A2"] });
+  provider.onCharge = () => new Promise(() => {});
+  await read(await postConfirm(url, ANA, first.id, PAY_VIP, key), 504);
+  provider.onCharge = async () => {};
+
+  await readRefusal(
+    await postConfirm(url, ANA, second.id, PAY_VIP, key),
+    422,
+    "IDEMPOTENCY_MISMATCH",
+  );
+
+  expect(provider.charges).toHaveLength(1);
+  await read(await postConfirm(url, ANA, first.id, PAY_VIP, key), 200);
+});
