@@ -7,7 +7,8 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "test": "vitest run",
-    "db": "tsx src/db/cli.ts"
+    "db": "tsx src/db/cli.ts",
+    "load-test": "tsx load/hold-and-pay.ts"
   },
   "dependencies": {
     "@tbs/shared": "^0.0.0",
@@ -19,9 +20,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/autocannon": "^7.12.7",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
+    "autocannon": "^9.0.0",
     "tsx": "^4.23.16",
     "vitest": "^5.1.2"
   }
