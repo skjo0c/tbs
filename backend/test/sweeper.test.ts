@@ -237,6 +237,28 @@ const setAttemptAge = (reservationId: string, seconds: number) =>
     .where({ reservation_id: reservationId })
     .update({ created_at: new Date(Date.now() - seconds * 1_000) });
 
+test("idempotency keys older than 24 hours are deleted, and newer ones kept", async () => {
+  await insertConcert(db);
+  const { url, sweeper } = await start();
+  const paidWith = async (userId: string, seat: string, hoursAgo: number) => {
+    const key = randomUUID();
+    const { id } = await hold(url, userId, { seats: [seat] });
+    await read(await postConfirm(url, userId, id, PAY_VIP, key), 200);
+    await db("idempotency_keys")
+      .where({ key })
+      .update({ created_at: new Date(Date.now() - hoursAgo * 60 * 60_000) });
+    return key;
+  };
+  const old = await paidWith(ANA, "A1", 24.1);
+  const recent = await paidWith(BEN, "A2", 23.9);
+
+  await sweeper.runOnce();
+
+  // An old key counts as unused either way, so only the database can show this.
+  const left = await db("idempotency_keys").whereIn("key", [old, recent]).pluck("key");
+  expect(left).toEqual([recent]);
+});
+
 /** Leaves an attempt as a crash would, with nothing left to finish it. */
 async function crashDuringPayment(reservationId: string) {
   const [attempt] = await db("payment_attempts")

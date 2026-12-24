@@ -3,12 +3,14 @@ import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
 import { clockTime } from "./db/sql.ts";
 import { forEachSafely } from "./for-each-safely.ts";
+import { deleteOldKeys } from "./idempotency.ts";
 import type { Payments } from "./payments.ts";
 
 const INTERVAL_MS = 30_000;
 
 /**
- * Tidies expired holds and recovers interrupted payments. It can run on several
+ * Tidies expired holds and old idempotency keys, and recovers interrupted
+ * payments. It can run on several
  * servers at once. What users see never depends on it, except that an
  * interrupted payment blocks its hold, and stays unrefunded, until it runs.
  */
@@ -73,6 +75,7 @@ export function createSweeper({
     expireHolds,
     () => payments.abandonInterrupted(signal),
     () => payments.issueRefunds(signal),
+    () => deleteOldKeys(db),
   ];
   let repeating: Promise<void>[] = [];
 

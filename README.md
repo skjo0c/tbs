@@ -22,8 +22,8 @@ latest 50 reservations. The API is on port 3001, and <http://localhost:3001/heal
 database.
 
 Every 30 seconds the API also tidies up after itself: it marks expired holds and frees their tickets, and refunds any
-charge that a crash or timeout interrupted, retrying until the refund succeeds. Expired tickets are back on sale at
-once, without waiting for this.
+charge that a crash or timeout interrupted, retrying until the refund succeeds. It also deletes idempotency keys older
+than 24 hours. Expired tickets are back on sale at once, without waiting for this.
 
 To race two users, open the same concert in two tabs and pick a different demo user in each. There is no login: the API
 trusts the UUID in the `X-User-Id` header, which says who a user is but proves nothing.

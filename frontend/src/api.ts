@@ -153,30 +153,41 @@ const RETRY_DELAYS_MS = [500, 1_000, 2_000];
  * the click.
  */
 async function retryUnanswered<T>(send: () => Promise<T>): Promise<T> {
+  let unanswered = false;
   for (const delay of RETRY_DELAYS_MS) {
     try {
       return await send();
     } catch (error) {
-      if (error instanceof ApiError) throw error;
+      // After a try without an answer, the payment in progress is probably that
+      // one, so its result is worth waiting for.
+      const stillPaying =
+        unanswered && error instanceof ApiError && error.code === "PAYMENT_IN_PROGRESS";
+      if (error instanceof ApiError && !stillPaying) throw error;
+      unanswered = true;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
   return send();
 }
 
-/** Call once for each click. The retries share a key, so they hold tickets once. */
-export async function holdTickets(userId: string, hold: HoldRequest) {
+/** The retries share a key, so the work is done once. */
+async function postOnce(userId: string, path: string, body: unknown) {
   const headers = { "Idempotency-Key": crypto.randomUUID() };
   // From the click, because a retry can get an answer first given to an earlier try.
   const elapsed = stopwatch();
   const { reservation } = await retryUnanswered(() =>
-    postReservation(userId, "/reservations", hold, headers),
+    postReservation(userId, path, body, headers),
   );
   return timed(reservation, elapsed);
 }
 
+/** Call once for each click. */
+export const holdTickets = (userId: string, hold: HoldRequest) =>
+  postOnce(userId, "/reservations", hold);
+
+/** Call once for each click. */
 export const payForHold = (userId: string, id: string, payment: ConfirmRequest) =>
-  postReservation(userId, `/reservations/${encodeURIComponent(id)}/confirm`, payment);
+  postOnce(userId, `/reservations/${encodeURIComponent(id)}/confirm`, payment);
 
 export const cancelHold = (userId: string, id: string) =>
   postReservation(userId, `/reservations/${encodeURIComponent(id)}/cancel`);
