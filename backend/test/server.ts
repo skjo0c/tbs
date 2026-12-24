@@ -31,6 +31,7 @@ const defaults: AppDependencies = {
     confirm: async () => {
       throw new Error("No payments were passed to serve()");
     },
+    recover: async () => {},
   },
 };
 

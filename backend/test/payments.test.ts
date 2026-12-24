@@ -24,7 +24,7 @@ import {
   read,
   readRefusal,
 } from "./client.ts";
-import { createTestDatabase } from "./database.ts";
+import { breakable, createTestDatabase } from "./database.ts";
 import { createFakeProvider, type FakeProvider } from "./fake-provider.ts";
 import { CONCERT, GENERAL, insertConcert, setExpiry, VIP } from "./inventory.ts";
 import { serve } from "./server.ts";
@@ -357,25 +357,12 @@ test("a refund that fails stays due, and the user still learns that the hold exp
   expect(await attemptStates()).toEqual(["refund_due"]);
 });
 
-/**
- * Its `transaction` can be replaced, to fail as a broken connection would. When
- * that is done during the charge, the next transaction is the one that settles.
- */
-function breakable() {
-  const broken = { transaction: db.transaction.bind(db) as Database["transaction"] };
-  const paymentsDb = new Proxy(db, {
-    get: (target, key) =>
-      key === "transaction" ? broken.transaction : Reflect.get(target, key),
-  });
-  return { broken, paymentsDb };
-}
-
 test.each([
   ["has worked", 0],
   ["is still under way", 200],
 ])("a payment whose settling commit %s but lost its reply is confirmed", async (_name, delay) => {
   await insertConcert(db);
-  const { broken, paymentsDb } = breakable();
+  const { broken, paymentsDb } = breakable(db);
   const url = await start({ paymentsDb });
   const { id } = await hold(url, ANA, { seats: ["A1"] });
   provider.onCharge = async () => {
@@ -415,7 +402,7 @@ test("confirmed tickets count towards the limit, even once the hold's time has p
 
 test("a payment settling as its hold expires cannot let another hold exceed the limit", async () => {
   await insertConcert(db, { generalTickets: 20 });
-  const { broken, paymentsDb } = breakable();
+  const { broken, paymentsDb } = breakable(db);
   const url = await start({ paymentsDb });
   const { id } = await hold(url, ANA, general(10));
   const settled = Promise.withResolvers<void>();
@@ -446,7 +433,7 @@ test("a payment settling as its hold expires cannot let another hold exceed the 
 
 test("a payment that could not be settled is refunded, and the hold stays payable", async () => {
   await insertConcert(db);
-  const { broken, paymentsDb } = breakable();
+  const { broken, paymentsDb } = breakable(db);
   const url = await start({ paymentsDb });
   const { id } = await hold(url, ANA, { seats: ["A1"] });
   provider.onCharge = async () => {

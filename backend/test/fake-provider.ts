@@ -9,16 +9,20 @@ export interface FakeProvider extends PaymentProvider {
   charges: ChargeRequest[];
   /** The attempt ID of every refund asked for. */
   refunds: string[];
+  /** The attempt ID of every charge whose money it still has. */
+  kept: Set<string>;
   onCharge: () => Promise<void>;
-  onRefund: () => Promise<void>;
+  onRefund: (attemptId: string) => Promise<void>;
   /** Makes charges wait. `started` resolves when one is waiting. */
   pause(): { started: Promise<void>; resume: () => void };
 }
 
 export function createFakeProvider(): FakeProvider {
+  const refunded = new Set<string>();
   const fake: FakeProvider = {
     charges: [],
     refunds: [],
+    kept: new Set(),
     onCharge: async () => {},
     onRefund: async () => {},
     pause() {
@@ -33,11 +37,15 @@ export function createFakeProvider(): FakeProvider {
     async charge(request) {
       fake.charges.push(request);
       await fake.onCharge();
-      return request.outcome === "decline" ? "declined" : "succeeded";
+      if (request.outcome === "decline") return "declined";
+      if (!refunded.has(request.attemptId)) fake.kept.add(request.attemptId);
+      return "succeeded";
     },
     async refund(attemptId) {
       fake.refunds.push(attemptId);
-      await fake.onRefund();
+      await fake.onRefund(attemptId);
+      refunded.add(attemptId);
+      fake.kept.delete(attemptId);
     },
   };
   return fake;

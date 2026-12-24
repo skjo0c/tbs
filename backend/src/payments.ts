@@ -6,10 +6,17 @@ import type {
 import type { Knex } from "knex";
 import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
-import { lockUserAndConcert } from "./db/sql.ts";
+import { lockUserAndConcert, secondsFromNow } from "./db/sql.ts";
 import { ApiError } from "./errors.ts";
+import { forEachSafely } from "./for-each-safely.ts";
 import type { PaymentProvider } from "./payment-provider.ts";
 import { lockReservation, notHeld, readReservation } from "./reservations.ts";
+
+/** Far longer than an attempt can take, so whatever was running it has gone. */
+const ABANDONED_AFTER_SECONDS = 60;
+
+/** So that one slow refund does not hold up the others. */
+const PARALLEL_REFUNDS = 5;
 
 export interface Payments {
   /**
@@ -22,6 +29,12 @@ export interface Payments {
     reservationId: string,
     request: ConfirmRequest,
   ): Promise<ReservationResponse>;
+  /**
+   * Gives up on attempts that a crash left in progress, then issues every refund
+   * that is due. One that fails stays due, for the next call. Safe to run in
+   * parallel. Once `signal` is aborted, it starts nothing more.
+   */
+  recover(signal?: AbortSignal): Promise<void>;
 }
 
 export interface PaymentsDependencies {
@@ -72,17 +85,22 @@ export function createPayments({
     }
   }
 
-  /** Never rejects: a refund that fails stays due. */
+  /** If it rejects, the refund is still due. */
   async function refund(attemptId: string) {
-    try {
-      await within(timeoutMs, provider.refund(attemptId));
-      await db("payment_attempts")
-        .where({ id: attemptId, state: "refund_due" })
-        .update({ state: "refunded" });
-    } catch (error) {
-      logger.error({ err: error, attemptId }, "refund failed and is still due");
-    }
+    await within(timeoutMs, provider.refund(attemptId));
+    await db("payment_attempts")
+      .where({ id: attemptId, state: "refund_due" })
+      .update({ state: "refunded" });
   }
+
+  /** Issues refunds that are due. Those that fail are logged and stay due. */
+  const refundAll = (attemptIds: string[], signal?: AbortSignal) =>
+    forEachSafely(attemptIds, refund, {
+      signal,
+      concurrency: PARALLEL_REFUNDS,
+      onError: (error, attemptId) =>
+        logger.error({ err: error, attemptId }, "refund failed and is still due"),
+    });
 
   async function settle(attempt: Attempt) {
     try {
@@ -91,7 +109,7 @@ export function createPayments({
       // The commit may have worked and only its reply been lost. If it is still
       // under way, this waits for it, because both change the attempt's row.
       if (await finish(db, attempt.id, "refund_due")) {
-        await refund(attempt.id);
+        await refundAll([attempt.id]);
         throw error;
       }
       return readResult(db, attempt);
@@ -111,7 +129,7 @@ export function createPayments({
 
       const { confirmed, reservation } = await settle(attempt);
       if (confirmed) return reservation;
-      await refund(attempt.id);
+      await refundAll([attempt.id]);
       if (reservation.status === "held") {
         // Something else gave up on this attempt while it was being charged.
         throw new ApiError(
@@ -125,7 +143,27 @@ export function createPayments({
           "The five minutes ran out during the payment, so your charge is being refunded",
         cancelled:
           "This reservation was cancelled during the payment, so your charge is being refunded",
+        confirmed:
+          "This reservation is already paid for, so your second charge is being refunded",
       });
+    },
+
+    async recover(signal) {
+      const abandoned: { id: string }[] = await db("payment_attempts")
+        .select("id")
+        .where({ state: "in_progress" })
+        .where("created_at", "<", secondsFromNow(db, -ABANDONED_AFTER_SECONDS));
+      await forEachSafely(abandoned, ({ id }) => finish(db, id, "refund_due"), {
+        signal,
+        onError: (error, { id }) =>
+          logger.error({ err: error, attemptId: id }, "could not give up on a payment"),
+      });
+
+      const due: { id: string }[] = await db("payment_attempts")
+        .select("id")
+        .where({ state: "refund_due" })
+        .orderBy("created_at");
+      await refundAll(due.map(({ id }) => id), signal);
     },
   };
 }
