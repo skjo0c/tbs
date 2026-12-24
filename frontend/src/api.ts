@@ -85,22 +85,29 @@ export interface TimedReservation {
 }
 
 /**
- * Counts down from the server's own times, so a wrong browser clock does not
- * matter. Of the two clocks that measure the time since, the steady one can
- * stop while the computer sleeps and the other can be adjusted. The larger is
- * used, so that a hold that has run out is not shown as live.
+ * Starts measuring, and returns the milliseconds since. Of the two clocks, the
+ * steady one can stop while the computer sleeps and the other can be adjusted.
+ * The larger is used, so that a hold that has run out is not shown as live.
  */
-function timed(reservation: ReservationResponse): TimedReservation {
-  const msAtReceipt =
-    Date.parse(reservation.expiresAt) - Date.parse(reservation.serverNow);
+function stopwatch(): () => number {
   const steady = performance.now();
   const wall = Date.now();
+  return () => Math.max(performance.now() - steady, Date.now() - wall);
+}
+
+/**
+ * Counts down from the server's own times, so a wrong browser clock does not
+ * matter. `elapsed` is the time since the server answered, or longer.
+ */
+function timed(
+  reservation: ReservationResponse,
+  elapsed = stopwatch(),
+): TimedReservation {
+  const msAtAnswer =
+    Date.parse(reservation.expiresAt) - Date.parse(reservation.serverNow);
   return {
     reservation,
-    msLeft: () => {
-      const elapsed = Math.max(performance.now() - steady, Date.now() - wall);
-      return Math.max(0, msAtReceipt - elapsed);
-    },
+    msLeft: () => Math.max(0, msAtAnswer - elapsed()),
   };
 }
 
@@ -121,20 +128,52 @@ export const getMyReservations = async (userId: string, signal: AbortSignal) => 
     signal,
     headers: { "X-User-Id": userId },
   });
-  return reservations.map(timed);
+  return reservations.map((reservation) => timed(reservation));
 };
 
-const postReservation = async (userId: string, path: string, body?: unknown) =>
+const postReservation = async (
+  userId: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) =>
   timed(
     await request<ReservationResponse>(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-User-Id": userId },
+      headers: { "Content-Type": "application/json", "X-User-Id": userId, ...headers },
       body: JSON.stringify(body),
     }),
   );
 
-export const holdTickets = (userId: string, hold: HoldRequest) =>
-  postReservation(userId, "/reservations", hold);
+const RETRY_DELAYS_MS = [500, 1_000, 2_000];
+
+/**
+ * Sends a request again if the API gave no answer. Only for one that is safe to
+ * repeat. It gives up after a few seconds, so that nothing happens long after
+ * the click.
+ */
+async function retryUnanswered<T>(send: () => Promise<T>): Promise<T> {
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return await send();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return send();
+}
+
+/** Call once for each click. The retries share a key, so they hold tickets once. */
+export async function holdTickets(userId: string, hold: HoldRequest) {
+  const headers = { "Idempotency-Key": crypto.randomUUID() };
+  // From the click, because a retry can get an answer first given to an earlier try.
+  const elapsed = stopwatch();
+  const { reservation } = await retryUnanswered(() =>
+    postReservation(userId, "/reservations", hold, headers),
+  );
+  return timed(reservation, elapsed);
+}
 
 export const payForHold = (userId: string, id: string, payment: ConfirmRequest) =>
   postReservation(userId, `/reservations/${encodeURIComponent(id)}/confirm`, payment);

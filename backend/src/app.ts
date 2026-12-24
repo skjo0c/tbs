@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { Concerts } from "./concerts.ts";
 import { errorHandler, invalidRequest, unknownRouteHandler } from "./errors.ts";
 import type { Health } from "./health.ts";
+import { fingerprintOf } from "./idempotency.ts";
 import { logRequests } from "./request-log.ts";
 import type { Payments } from "./payments.ts";
 import type { Reservations } from "./reservations.ts";
@@ -58,7 +59,12 @@ export function createApp({
 
   app.post("/reservations", async (req, res) => {
     const userId = parseUserId(req);
-    const reservation = await reservations.hold(userId, parseHoldRequest(req.body));
+    const value = parseIdempotencyKey(req);
+    const request = parseHoldRequest(req.body);
+    const reservation = await reservations.hold(userId, request, {
+      value,
+      fingerprint: fingerprintOf(req.method, req.path, request),
+    });
     res.status(201).json(reservation satisfies ReservationResponse);
   });
 
@@ -124,6 +130,13 @@ const parseId = (value: string) => parse(uuid, value, "The ID must be a UUID");
 /** Identifies the user, but proves nothing: there is no login. */
 const parseUserId = (req: Request) =>
   parse(uuid, req.get("X-User-Id"), "The X-User-Id header must be a UUID");
+
+const parseIdempotencyKey = (req: Request) =>
+  parse(
+    z.string().min(1).max(255),
+    req.get("Idempotency-Key"),
+    "The Idempotency-Key header must have 1 to 255 characters",
+  );
 
 const parseHoldRequest = (body: unknown) => parse(holdRequest, body);
 
