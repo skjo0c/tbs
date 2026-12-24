@@ -9,6 +9,6 @@
     "tsBuildInfoFile": "../dist/test.tsbuildinfo",
     "types": ["node"]
   },
-  "include": [".", "../vitest.config.ts"],
+  "include": [".", "../load", "../vitest.config.ts"],
   "references": [{ "path": ".." }, { "path": "../../shared" }]
 }

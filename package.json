@@ -15,6 +15,7 @@
     "typecheck": "tsc -b",
     "build": "tsc -b && npm run build -w frontend",
     "test": "npm test -w backend",
+    "load-test": "tsc -b && npm run load-test -w backend --",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "npm run db -w backend -- migrate",
