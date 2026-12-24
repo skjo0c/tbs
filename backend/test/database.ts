@@ -16,14 +16,15 @@ export function createTestDatabase(): Database {
 }
 
 /**
- * Its `transaction` can be replaced, to fail as a broken connection would. When
- * that is done during the charge, the next transaction is the one that settles.
+ * A database whose `transaction` can be replaced through `broken`, to fail as a
+ * broken connection would, or to act just before or after the real one. When that
+ * is done during a charge, the next transaction is the one that settles.
  */
 export function breakable(db: Database) {
   const broken = { transaction: db.transaction.bind(db) as Database["transaction"] };
-  const paymentsDb = new Proxy(db, {
+  const breakableDb = new Proxy(db, {
     get: (target, key) =>
       key === "transaction" ? broken.transaction : Reflect.get(target, key),
   });
-  return { broken, paymentsDb };
+  return { broken, breakableDb };
 }

@@ -30,11 +30,15 @@ export interface Payments {
     request: ConfirmRequest,
   ): Promise<ReservationResponse>;
   /**
-   * Gives up on attempts that a crash left in progress, then issues every refund
-   * that is due. One that fails stays due, for the next call. Safe to run in
-   * parallel. Once `signal` is aborted, it starts nothing more.
+   * Makes attempts that a crash left in progress due a refund, so that their
+   * holds can be paid for again. Once `signal` is aborted, it starts nothing more.
    */
-  recover(signal?: AbortSignal): Promise<void>;
+  abandonInterrupted(signal?: AbortSignal): Promise<void>;
+  /**
+   * Issues every refund that is due. One that fails stays due, for the next call.
+   * Safe to run in parallel. Once `signal` is aborted, it starts nothing more.
+   */
+  issueRefunds(signal?: AbortSignal): Promise<void>;
 }
 
 export interface PaymentsDependencies {
@@ -148,7 +152,7 @@ export function createPayments({
       });
     },
 
-    async recover(signal) {
+    async abandonInterrupted(signal) {
       const abandoned: { id: string }[] = await db("payment_attempts")
         .select("id")
         .where({ state: "in_progress" })
@@ -156,9 +160,11 @@ export function createPayments({
       await forEachSafely(abandoned, ({ id }) => finish(db, id, "refund_due"), {
         signal,
         onError: (error, { id }) =>
-          logger.error({ err: error, attemptId: id }, "could not give up on a payment"),
+          logger.error({ err: error, attemptId: id }, "could not abandon a payment attempt"),
       });
+    },
 
+    async issueRefunds(signal) {
       const due: { id: string }[] = await db("payment_attempts")
         .select("id")
         .where({ state: "refund_due" })

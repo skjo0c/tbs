@@ -362,8 +362,8 @@ test.each([
   ["is still under way", 200],
 ])("a payment whose settling commit %s but lost its reply is confirmed", async (_name, delay) => {
   await insertConcert(db);
-  const { broken, paymentsDb } = breakable(db);
-  const url = await start({ paymentsDb });
+  const { broken, breakableDb } = breakable(db);
+  const url = await start({ paymentsDb: breakableDb });
   const { id } = await hold(url, ANA, { seats: ["A1"] });
   provider.onCharge = async () => {
     broken.transaction = (async (work: (trx: Knex.Transaction) => Promise<unknown>) => {
@@ -402,8 +402,8 @@ test("confirmed tickets count towards the limit, even once the hold's time has p
 
 test("a payment settling as its hold expires cannot let another hold exceed the limit", async () => {
   await insertConcert(db, { generalTickets: 20 });
-  const { broken, paymentsDb } = breakable(db);
-  const url = await start({ paymentsDb });
+  const { broken, breakableDb } = breakable(db);
+  const url = await start({ paymentsDb: breakableDb });
   const { id } = await hold(url, ANA, general(10));
   const settled = Promise.withResolvers<void>();
   const expired = Promise.withResolvers<void>();
@@ -433,8 +433,8 @@ test("a payment settling as its hold expires cannot let another hold exceed the 
 
 test("a payment that could not be settled is refunded, and the hold stays payable", async () => {
   await insertConcert(db);
-  const { broken, paymentsDb } = breakable(db);
-  const url = await start({ paymentsDb });
+  const { broken, breakableDb } = breakable(db);
+  const url = await start({ paymentsDb: breakableDb });
   const { id } = await hold(url, ANA, { seats: ["A1"] });
   provider.onCharge = async () => {
     broken.transaction = (async () => {

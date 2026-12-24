@@ -111,31 +111,72 @@ test("a hold whose tickets were claimed by someone else is marked expired withou
   expect(await stored(second.id)).toEqual({ status: "held", tickets: ["held"] });
 });
 
-test("tickets being sold as their hold expires are neither waited for nor freed", async () => {
-  await insertConcert(db);
-  const { broken, paymentsDb } = breakable(db);
-  const { url, sweeper } = await start({ paymentsDb });
-  const { id } = await hold(url, ANA, { seats: ["A1", "A2"] });
+/**
+ * Pays for Ana's hold and settles it in time, but leaves that uncommitted until
+ * `commit` is called. Returns once the hold's time has passed.
+ */
+async function settleAsItExpires(
+  url: string,
+  id: string,
+  totalCents: number,
+  broken: ReturnType<typeof breakable>["broken"],
+) {
   const settled = Promise.withResolvers<void>();
-  const swept = Promise.withResolvers<void>();
+  const { promise: committing, resolve: commit } = Promise.withResolvers<void>();
   provider.onCharge = async () => {
-    // Settles while the hold is live, but commits only once the sweeper has run.
     broken.transaction = ((work: (trx: Knex.Transaction) => Promise<unknown>) =>
       db.transaction(async (trx) => {
         const result = await work(trx);
         settled.resolve();
-        await swept.promise;
+        await committing;
         return result;
       })) as unknown as Database["transaction"];
   };
   await setExpiry(db, id, 500);
-  const payment = postConfirm(url, ANA, id, { totalCents: 20_000 });
+  const payment = postConfirm(url, ANA, id, { totalCents });
   await settled.promise;
   await sleep(600);
+  // Wrapped, so that awaiting this does not wait for the payment.
+  return { payment, commit };
+}
+
+test("tickets sold just after the sweeper found their hold expired are not freed", async () => {
+  await insertConcert(db);
+  const payments = breakable(db);
+  const sweeping = breakable(db);
+  const { url, sweeper, errors } = await start({
+    paymentsDb: payments.breakableDb,
+    sweeperDb: sweeping.breakableDb,
+  });
+  const { id } = await hold(url, ANA, { seats: ["A1"] });
+  const { payment, commit } = await settleAsItExpires(url, id, 10_000, payments.broken);
+  let paid: Response | undefined;
+  // Runs between the sweeper finding the hold and looking at its tickets.
+  sweeping.broken.transaction = (async (
+    work: (trx: Knex.Transaction) => Promise<unknown>,
+  ) => {
+    commit();
+    paid = await payment;
+    return db.transaction(work);
+  }) as unknown as Database["transaction"];
+
+  await sweeper.runOnce();
+
+  expect(paid?.status).toBe(200);
+  expect(await stored(id)).toEqual({ status: "confirmed", tickets: ["sold"] });
+  expect(errors).toEqual([]);
+});
+
+test("tickets being sold as their hold expires are neither waited for nor freed", async () => {
+  await insertConcert(db);
+  const { broken, breakableDb } = breakable(db);
+  const { url, sweeper } = await start({ paymentsDb: breakableDb });
+  const { id } = await hold(url, ANA, { seats: ["A1", "A2"] });
+  const { payment, commit } = await settleAsItExpires(url, id, 20_000, broken);
 
   await sweeper.runOnce();
   expect(await stored(id)).toEqual({ status: "held", tickets: ["held", "held"] });
-  swept.resolve();
+  commit();
 
   await read(await payment, 200);
   await sweeper.runOnce();
@@ -354,8 +395,8 @@ test("two sweepers at once tidy everything without failing", async () => {
 
 test("a hold that fails to be tidied is logged and doesn't stop the rest", async () => {
   await insertConcert(db);
-  const { broken, paymentsDb: sweeperDb } = breakable(db);
-  const { url, sweeper, errors } = await start({ sweeperDb });
+  const { broken, breakableDb } = breakable(db);
+  const { url, sweeper, errors } = await start({ sweeperDb: breakableDb });
   const first = await hold(url, ANA, { seats: ["A1"] });
   const second = await hold(url, BEN, { seats: ["A2"] });
   await setExpiry(db, first.id, -2_000);
@@ -406,6 +447,7 @@ test("stopping waits for the refund under way and starts no more", async () => {
   await insertConcert(db, { vipSeats: seats });
   const { url, sweeper } = await start();
   for (const { id } of await holdOnePerUser(url, seats)) await crashDuringPayment(id);
+  await db("payment_attempts").update({ state: "refund_due" });
   const started = Promise.withResolvers<void>();
   provider.onRefund = async () => {
     started.resolve();
@@ -421,7 +463,7 @@ test("stopping waits for the refund under way and starts no more", async () => {
   expect(refunded.length).toBeLessThan(seats.length);
 });
 
-test("a provider that never answers does not delay freeing tickets", async () => {
+test("a provider that never answers does not delay freeing tickets or abandoning attempts", async () => {
   await insertConcert(db);
   const { url, sweeper } = await start({ intervalMs: 20, timeoutMs: 1_000 });
   onTestFinished(() => sweeper.stop());
@@ -437,6 +479,11 @@ test("a provider that never answers does not delay freeing tickets", async () =>
   sweeper.start();
   await started.promise;
   await setExpiry(db, id, -1_000);
+  const interrupted = await hold(url, BEN, { seats: ["A10"] });
+  await crashDuringPayment(interrupted.id);
 
-  await vi.waitFor(async () => expect((await stored(id)).status).toBe("expired"), 500);
+  await vi.waitFor(async () => {
+    expect((await stored(id)).status).toBe("expired");
+    expect(await attemptStates(interrupted.id)).toEqual(["refund_due"]);
+  }, 500);
 });

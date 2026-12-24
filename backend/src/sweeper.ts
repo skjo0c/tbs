@@ -51,8 +51,6 @@ export function createSweeper({
     });
   }
 
-  const recoverPayments = () => payments.recover(signal);
-
   async function run(job: () => Promise<void>) {
     try {
       await job();
@@ -64,18 +62,24 @@ export function createSweeper({
   async function repeat(job: () => Promise<void>) {
     while (!signal.aborted) {
       await run(job);
-      // Rejects when stopped, which ends the loop.
+      // Rejects as soon as it is stopped, without waiting for the interval.
       await sleep(intervalMs, undefined, { signal }).catch(() => {});
     }
   }
 
-  // Each repeats on its own, so that a slow provider does not delay the holds.
-  const jobs = [expireHolds, recoverPayments];
+  // Each repeats on its own, so that slow refunds do not delay the others.
+  // An attempt abandoned in one run may be refunded only in the next.
+  const jobs = [
+    expireHolds,
+    () => payments.abandonInterrupted(signal),
+    () => payments.issueRefunds(signal),
+  ];
   let repeating: Promise<void>[] = [];
 
   return {
     async runOnce() {
-      await Promise.all(jobs.map(run));
+      // In order, because abandoned attempts are then due a refund.
+      for (const job of jobs) await run(job);
     },
     start() {
       repeating = jobs.map(repeat);
