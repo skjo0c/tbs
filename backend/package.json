@@ -8,7 +8,7 @@
     "start": "node dist/main.js",
     "test": "vitest run",
     "db": "tsx src/db/cli.ts",
-    "load-test": "tsx load/booking.ts"
+    "load-test": "tsx load/hold-and-pay.ts"
   },
   "dependencies": {
     "@tbs/shared": "^0.0.0",

@@ -3,13 +3,19 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import type { ConcertListResponse, ConcertResponse, ReservationResponse } from "@tbs/shared";
+import type {
+  ConcertListResponse,
+  ConcertResponse,
+  ConfirmRequest,
+  HoldRequest,
+  ReservationResponse,
+} from "@tbs/shared";
 import autocannon, { type Request, type Result } from "autocannon";
 import { loadDatabaseConfig } from "../src/config.ts";
 import { createDatabase, type Database } from "../src/db/database.ts";
 
 /**
- * Measures how long holding and paying take when every buyer wants the same
+ * Measures how long holding and paying take when every user wants the same
  * unseated tier. Runs the built API against a database of its own, which it
  * creates and drops, so `tbs_dev` is left alone.
  *
@@ -20,15 +26,15 @@ const LOAD_DATABASE = "tbs_load";
 const PORT = 3099;
 const URL_BASE = `http://127.0.0.1:${PORT}`;
 /** With two tickets each, 4,000 of the tier's 5,000. */
-const MAX_BOOKINGS = 2_000;
+const MAX_RESERVATIONS = 2_000;
 const TICKETS_EACH = 2;
 
 const connections = Number(process.argv[2] ?? 50);
-if (!Number.isInteger(connections) || connections < 1 || connections > MAX_BOOKINGS) {
-  throw new Error(`Usage: npm run load-test [-- <connections, 1 to ${MAX_BOOKINGS}>]`);
+if (!Number.isInteger(connections) || connections < 1 || connections > MAX_RESERVATIONS) {
+  throw new Error(`Usage: npm run load-test [-- <connections, 1 to ${MAX_RESERVATIONS}>]`);
 }
 // The same number for each connection, so that all of them finish their last one.
-const bookings = Math.floor(MAX_BOOKINGS / connections) * connections;
+const reservationCount = Math.floor(MAX_RESERVATIONS / connections) * connections;
 
 const config = loadDatabaseConfig();
 const loadUrl = new URL(config.DATABASE_URL);
@@ -93,70 +99,70 @@ async function measure(db: Database) {
   const { concerts } = await getJson<ConcertListResponse>("/concerts");
   const [measured, warmUp] = concerts;
   // On a concert of its own, to leave the measured one's tickets alone.
-  await book(warmUp!.id);
-  const times = await book(measured!.id);
+  await holdAndPay(warmUp!.id);
+  const times = await holdAndPay(measured!.id);
 
   console.log(
     `\n${os.cpus()[0]?.model}, ${os.cpus().length} threads, ` +
       `${(os.totalmem() / 2 ** 30).toFixed(1)} GiB, ${os.type()} ${os.release()}, ` +
       `Node ${process.version}\n` +
-      `${bookings} bookings of ${TICKETS_EACH} tickets, ${connections} connections, ` +
+      `${reservationCount} reservations of ${TICKETS_EACH} tickets, ${connections} connections, ` +
       `${config.DATABASE_POOL_SIZE} database connections, ` +
-      `${Math.round(bookings / times.seconds)} bookings/s\n`,
+      `${Math.round(reservationCount / times.seconds)} reservations/s\n`,
   );
-  console.table({ Hold: summarise(times.hold), Pay: summarise(times.pay) });
+  console.table({ Hold: summarise(times.holdTimes), Pay: summarise(times.payTimes) });
 
   const [sold] = await db("tickets")
     .where({ concert_id: measured!.id, status: "sold" })
     .count<{ count: number }[]>({ count: "id" });
-  if (sold!.count !== bookings * TICKETS_EACH) {
-    throw new Error(`Sold ${sold!.count} tickets, not ${bookings * TICKETS_EACH}`);
+  if (sold!.count !== reservationCount * TICKETS_EACH) {
+    throw new Error(`Sold ${sold!.count} tickets, not ${reservationCount * TICKETS_EACH}`);
   }
 }
 
 /**
- * Each connection is one buyer after another. A buyer holds tickets, then pays as
+ * Each connection is one user after another. A user holds tickets, then pays as
  * soon as the hold is answered. Returns how long each request took, in ms.
  */
-async function book(concertId: string) {
+async function holdAndPay(concertId: string) {
   const { tiers } = await getJson<ConcertResponse>(`/concerts/${concertId}`);
   const tierId = tiers.find(({ seated }) => !seated)!.id;
   const holdBody = JSON.stringify({
     concertId,
     quantities: [{ tierId, quantity: TICKETS_EACH }],
-  });
-  // Every buyer is a new user, because of the limit for one user.
+  } satisfies HoldRequest);
+  // Every user is a new one, because of the limit for one user.
   const headers = (userId: string) => ({
     "Content-Type": "application/json",
     "X-User-Id": userId,
     "Idempotency-Key": randomUUID(),
   });
 
-  /** What a connection keeps between its buyer's two requests. */
-  interface Buyer {
+  /** What a connection keeps between its user's two requests. */
+  interface Session {
     userId?: string;
     reservation?: ReservationResponse;
   }
-  const holding: Request = {
+  const holdRequest: Request = {
     method: "POST",
-    setupRequest: (request, buyer: Buyer) => {
-      buyer.userId = randomUUID();
+    setupRequest: (request, session: Session) => {
+      session.userId = randomUUID();
       return {
         ...request,
         path: "/reservations",
-        headers: headers(buyer.userId),
+        headers: headers(session.userId),
         body: holdBody,
       };
     },
-    onResponse: (status, body, buyer: Buyer) => {
-      if (status === 201) buyer.reservation = JSON.parse(body) as ReservationResponse;
+    onResponse: (status, body, session: Session) => {
+      if (status === 201) session.reservation = JSON.parse(body) as ReservationResponse;
     },
   };
-  const paying: Request = {
+  const payRequest: Request = {
     method: "POST",
-    setupRequest: (request, { userId, reservation }: Buyer) => {
+    setupRequest: (request, { userId, reservation }: Session) => {
       if (!userId || !reservation) {
-        // The hold was refused. Nothing makes autocannon skip to the next buyer,
+        // The hold was refused. Nothing makes autocannon skip to the next user,
         // though its types do not say so. The run is failed below.
         return undefined as unknown as Request;
       }
@@ -164,38 +170,42 @@ async function book(concertId: string) {
         ...request,
         path: `/reservations/${reservation.id}/confirm`,
         headers: headers(userId),
-        body: JSON.stringify({ totalCents: reservation.totalCents, outcome: "success" }),
+        body: JSON.stringify({
+          totalCents: reservation.totalCents,
+          outcome: "success",
+        } satisfies ConfirmRequest),
       };
     },
   };
 
-  const hold: number[] = [];
-  const pay: number[] = [];
+  const holdTimes: number[] = [];
+  const payTimes: number[] = [];
   const statuses = new Map<number, number>();
   const { errors, duration } = await new Promise<Result>((resolve, reject) => {
     const run = autocannon(
       {
         url: URL_BASE,
         connections,
-        amount: bookings * 2,
-        requests: [holding, paying],
+        amount: reservationCount * 2,
+        requests: [holdRequest, payRequest],
       },
       (error, result) => (error ? reject(error) : resolve(result)),
     );
     // autocannon's own percentiles skip the 95th and mix the two requests.
     run.on("response", (_client, status, _bytes, ms) => {
       statuses.set(status, (statuses.get(status) ?? 0) + 1);
-      if (status === 201) hold.push(ms);
-      if (status === 200) pay.push(ms);
+      // A hold answers 201, and a payment 200.
+      if (status === 201) holdTimes.push(ms);
+      if (status === 200) payTimes.push(ms);
     });
   });
-  if (errors > 0 || hold.length !== bookings || pay.length !== bookings) {
+  if (errors > 0 || holdTimes.length !== reservationCount || payTimes.length !== reservationCount) {
     throw new Error(
-      `Not every booking worked: ${errors} errors, ` +
+      `Not every reservation was paid for: ${errors} errors, ` +
         `statuses ${JSON.stringify(Object.fromEntries(statuses))}`,
     );
   }
-  return { hold, pay, seconds: duration };
+  return { holdTimes, payTimes, seconds: duration };
 }
 
 function summarise(times: number[]) {
