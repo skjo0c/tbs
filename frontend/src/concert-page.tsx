@@ -97,7 +97,8 @@ function Concert({ concert }: { concert: ConcertResponse }) {
   const navigate = useNavigate();
   const hold = useMutation({
     mutationFn: (userId: string) => holdTickets(userId, toHoldRequest(concert.id, selection)),
-    // Fail at once when offline, rather than holding tickets on reconnecting.
+    // Do not wait for a connection when offline, which could hold tickets long
+    // after the click. `holdTickets` retries for a few seconds only.
     networkMode: "always",
   });
   const pressHold = () =>

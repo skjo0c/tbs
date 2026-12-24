@@ -124,17 +124,44 @@ export const getMyReservations = async (userId: string, signal: AbortSignal) => 
   return reservations.map(timed);
 };
 
-const postReservation = async (userId: string, path: string, body?: unknown) =>
+const postReservation = async (
+  userId: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) =>
   timed(
     await request<ReservationResponse>(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-User-Id": userId },
+      headers: { "Content-Type": "application/json", "X-User-Id": userId, ...headers },
       body: JSON.stringify(body),
     }),
   );
 
-export const holdTickets = (userId: string, hold: HoldRequest) =>
-  postReservation(userId, "/reservations", hold);
+const RETRY_DELAYS_MS = [500, 1_000, 2_000];
+
+/**
+ * Sends a request again if the API gave no answer. Only for one that is safe to
+ * repeat. It gives up after a few seconds, so that nothing happens long after
+ * the click.
+ */
+async function retryUnanswered<T>(send: () => Promise<T>): Promise<T> {
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return await send();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return send();
+}
+
+/** Call once for each click. The retries share a key, so they hold tickets once. */
+export function holdTickets(userId: string, hold: HoldRequest) {
+  const headers = { "Idempotency-Key": crypto.randomUUID() };
+  return retryUnanswered(() => postReservation(userId, "/reservations", hold, headers));
+}
 
 export const payForHold = (userId: string, id: string, payment: ConfirmRequest) =>
   postReservation(userId, `/reservations/${encodeURIComponent(id)}/confirm`, payment);

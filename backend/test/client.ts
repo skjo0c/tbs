@@ -13,10 +13,20 @@ import { CONCERT, GENERAL } from "./inventory.ts";
 export const ANA = "a0000000-0000-4000-8000-000000000001";
 export const BEN = "b0000000-0000-4000-8000-000000000002";
 
-export const postHold = (url: string, userId: string, body: unknown) =>
+/** A new request each time, unless it is given the key of an earlier one. */
+export const postHold = (
+  url: string,
+  userId: string,
+  body: unknown,
+  key: string = randomUUID(),
+) =>
   fetch(`${url}/reservations`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-User-Id": userId },
+    headers: {
+      "Content-Type": "application/json",
+      "X-User-Id": userId,
+      "Idempotency-Key": key,
+    },
     body: JSON.stringify(body),
   });
 

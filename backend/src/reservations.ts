@@ -16,6 +16,7 @@ import {
   ticketIsFree,
 } from "./db/sql.ts";
 import { ApiError, invalidRequest } from "./errors.ts";
+import { once, type IdempotencyKey } from "./idempotency.ts";
 import { compareSeatLabels } from "./seat-order.ts";
 
 const HOLD_SECONDS = 5 * 60;
@@ -27,10 +28,14 @@ const MAX_TICKETS_PER_CONCERT = 10;
 const MAX_LISTED = 50;
 
 export interface Reservations {
-  /** Holds every ticket asked for, or none of them. */
+  /**
+   * Holds every ticket asked for, or none of them. Doing it again with the same
+   * key repeats the first result, whether that was a hold or a 409.
+   */
   hold(
     userId: string,
     request: Required<HoldRequest>,
+    key: IdempotencyKey,
   ): Promise<ReservationResponse>;
   /** Rejects with a 404 if there is none, or it is another user's. */
   get(userId: string, id: string): Promise<ReservationResponse>;
@@ -73,8 +78,8 @@ interface ItemRow {
 
 export function createReservations({ db }: { db: Database }): Reservations {
   return {
-    hold: (userId, request) =>
-      db.transaction(async (trx) => {
+    hold: (userId, request, key) =>
+      once(db, userId, key, async (trx) => {
         const tiers = await checkRequest(trx, request);
         await checkLimit(trx, userId, request);
         const tickets = await claim(trx, request, tiers);
