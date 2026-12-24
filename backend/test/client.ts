@@ -92,15 +92,21 @@ export async function availability(url: string) {
 /** Pays for one VIP seat. */
 export const PAY_VIP = { totalCents: 10_000 };
 
+/** A new request each time, unless it is given the key of an earlier one. */
 export const postConfirm = (
   url: string,
   userId: string,
   id: string,
   body: ConfirmRequest,
+  key: string = randomUUID(),
 ) =>
   fetch(`${url}/reservations/${id}/confirm`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-User-Id": userId },
+    headers: {
+      "Content-Type": "application/json",
+      "X-User-Id": userId,
+      "Idempotency-Key": key,
+    },
     body: JSON.stringify(body),
   });
 

@@ -174,7 +174,8 @@ function usePayment(id: string) {
   const queryKey = reservationKey(user.id, id);
   const payment = useMutation({
     mutationFn: (request: ConfirmRequest) => payForHold(user.id, id, request),
-    // Fail at once when offline, rather than paying on reconnecting.
+    // Do not wait for a connection when offline, which could pay long after the
+    // click. `payForHold` retries for a few seconds only.
     networkMode: "always",
     // Awaited, so that the page is up to date before the payment stops pending.
     onSuccess: async (paid) => {

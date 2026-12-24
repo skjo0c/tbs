@@ -23,6 +23,9 @@ export class ApiError extends Error {
 export const invalidRequest = (message: string) =>
   new ApiError(400, "INVALID_REQUEST", message);
 
+export const paymentInProgress = () =>
+  new ApiError(409, "PAYMENT_IN_PROGRESS", "A payment is already in progress");
+
 export const unknownRouteHandler: RequestHandler = (req) => {
   throw new ApiError(404, "NOT_FOUND", `No route for ${req.method} ${req.path}`);
 };

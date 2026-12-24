@@ -78,7 +78,13 @@ export function createApp({
   app.post("/reservations/:id/confirm", async (req, res) => {
     const userId = parseUserId(req);
     const id = parseId(req.params.id);
-    const reservation = await payments.confirm(userId, id, parseConfirmRequest(req.body));
+    const value = parseIdempotencyKey(req);
+    const request = parseConfirmRequest(req.body);
+    const reservation = await payments.confirm(userId, id, request, {
+      value,
+      // Not `req.path`, which can spell the same ID in capitals.
+      fingerprint: fingerprintOf(req.method, `/reservations/${id}/confirm`, request),
+    });
     res.json(reservation satisfies ReservationResponse);
   });
 

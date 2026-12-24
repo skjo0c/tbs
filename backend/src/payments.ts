@@ -7,8 +7,16 @@ import type { Knex } from "knex";
 import type { Logger } from "pino";
 import type { Database } from "./db/database.ts";
 import { lockUserAndConcert, secondsFromNow } from "./db/sql.ts";
-import { ApiError } from "./errors.ts";
+import { ApiError, paymentInProgress } from "./errors.ts";
 import { forEachSafely } from "./for-each-safely.ts";
+import {
+  beginOnce,
+  failure,
+  saveResult,
+  unwrap,
+  type IdempotencyKey,
+  type Result,
+} from "./idempotency.ts";
 import type { PaymentProvider } from "./payment-provider.ts";
 import { lockReservation, notHeld, readReservation } from "./reservations.ts";
 
@@ -22,12 +30,14 @@ export interface Payments {
   /**
    * Charges the user for their hold and confirms it. Whenever it rejects, the
    * reservation was not confirmed by this attempt, and any charge is refunded
-   * or saved as due a refund.
+   * or saved as due a refund. Doing it again with the same key repeats the first
+   * result, if that was a success, a 402 or a 409, and charges nothing.
    */
   confirm(
     userId: string,
     reservationId: string,
     request: ConfirmRequest,
+    key: IdempotencyKey,
   ): Promise<ReservationResponse>;
   /**
    * Makes attempts that a crash left in progress due a refund, so that their
@@ -106,7 +116,20 @@ export function createPayments({
         logger.error({ err: error, attemptId }, "refund failed and is still due"),
     });
 
-  async function settle(attempt: Attempt) {
+  async function decline(attempt: Attempt): Promise<Result<never>> {
+    const declined = failure(
+      new ApiError(402, "PAYMENT_DECLINED", "The payment was declined"),
+    );
+    await db.transaction(async (trx) => {
+      if (await finish(trx, attempt.id, "declined")) {
+        await saveResult(trx, attempt.id, declined);
+      }
+    });
+    return declined;
+  }
+
+  /** Any result but a success leaves a refund due. */
+  async function settle(attempt: Attempt): Promise<Result<ReservationResponse>> {
     try {
       return await db.transaction((trx) => settleIn(trx, attempt));
     } catch (error) {
@@ -121,35 +144,20 @@ export function createPayments({
   }
 
   return {
-    async confirm(userId, reservationId, { totalCents, outcome }) {
-      const attempt = await db.transaction((trx) =>
+    async confirm(userId, reservationId, { totalCents, outcome }, key) {
+      const begun = await beginOnce<Attempt, ReservationResponse>(db, userId, key, (trx) =>
         begin(trx, userId, reservationId, totalCents),
       );
+      if ("result" in begun) return unwrap(begun.result);
+      const { attempt } = begun;
 
       if ((await charge(attempt, outcome)) === "declined") {
-        await finish(db, attempt.id, "declined");
-        throw new ApiError(402, "PAYMENT_DECLINED", "The payment was declined");
+        return unwrap(await decline(attempt));
       }
 
-      const { confirmed, reservation } = await settle(attempt);
-      if (confirmed) return reservation;
-      await refundAll([attempt.id]);
-      if (reservation.status === "held") {
-        // Something else gave up on this attempt while it was being charged.
-        throw new ApiError(
-          504,
-          "PAYMENT_TIMEOUT",
-          "The payment took too long, so your charge is being refunded",
-        );
-      }
-      throw notHeld(reservation.status, {
-        expired:
-          "The five minutes ran out during the payment, so your charge is being refunded",
-        cancelled:
-          "This reservation was cancelled during the payment, so your charge is being refunded",
-        confirmed:
-          "This reservation is already paid for, so your second charge is being refunded",
-      });
+      const result = await settle(attempt);
+      if ("error" in result) await refundAll([attempt.id]);
+      return unwrap(result);
     },
 
     async abandonInterrupted(signal) {
@@ -194,9 +202,7 @@ async function begin(
     .select("id")
     .where({ reservation_id: reservationId, state: "in_progress" })
     .first();
-  if (inProgress) {
-    throw new ApiError(409, "PAYMENT_IN_PROGRESS", "A payment is already in progress");
-  }
+  if (inProgress) throw paymentInProgress();
 
   if (totalCents !== seenTotalCents) {
     throw new ApiError(409, "PRICE_CHANGED", "The price has changed", {
@@ -222,8 +228,14 @@ async function begin(
   };
 }
 
-/** Confirms the reservation if it is still held, or else makes the charge due a refund. */
-async function settleIn(trx: Knex.Transaction, attempt: Attempt): Promise<Result> {
+/**
+ * Confirms the reservation if it is still held, or else makes the charge due a
+ * refund. Saves the result, unless something else had already ended the attempt.
+ */
+async function settleIn(
+  trx: Knex.Transaction,
+  attempt: Attempt,
+): Promise<Result<ReservationResponse>> {
   const reservation = { id: attempt.reservationId };
   // As a hold does, and before the tickets. Otherwise, if this one expires before
   // the commit, a parallel hold would not count it towards the user's limit.
@@ -231,16 +243,18 @@ async function settleIn(trx: Knex.Transaction, attempt: Attempt): Promise<Result
   await lockReservation(trx, reservation.id);
 
   const { status } = await readReservation(trx, attempt.userId, reservation.id);
-  if (status !== "held") {
-    await finish(trx, attempt.id, "refund_due");
-  } else if (await finish(trx, attempt.id, "succeeded")) {
+  const held = status === "held";
+  const ended = await finish(trx, attempt.id, held ? "succeeded" : "refund_due");
+  if (ended && held) {
     await trx("tickets").where({ reservation_id: reservation.id }).update({ status: "sold" });
     await trx("reservations")
       .where(reservation)
       .update({ status: "confirmed", payment_attempt_id: attempt.id });
     await savePricePaid(trx, attempt);
   }
-  return readResult(trx, attempt);
+  const result = await readResult(trx, attempt);
+  if (ended) await saveResult(trx, attempt.id, result);
+  return result;
 }
 
 async function savePricePaid(trx: Knex.Transaction, { id, reservationId }: Attempt) {
@@ -257,24 +271,43 @@ async function savePricePaid(trx: Knex.Transaction, { id, reservationId }: Attem
   }
 }
 
-interface Result {
-  /** Whether this attempt is the one that confirmed the reservation. */
-  confirmed: boolean;
-  reservation: ReservationResponse;
-}
-
-async function readResult(db: Knex, attempt: Attempt): Promise<Result> {
+/** What a charged attempt that has ended came to. */
+async function readResult(
+  db: Knex,
+  attempt: Attempt,
+): Promise<Result<ReservationResponse>> {
   const row: { state: AttemptState } = await db("payment_attempts")
     .select("state")
     .where({ id: attempt.id })
     .first();
-  return {
-    confirmed: row.state === "succeeded",
-    reservation: await readReservation(db, attempt.userId, attempt.reservationId),
-  };
+  const reservation = await readReservation(db, attempt.userId, attempt.reservationId);
+  if (row.state === "succeeded") return { value: reservation };
+  if (reservation.status === "held") {
+    // Something else gave up on this attempt while it was being charged.
+    return failure(
+      new ApiError(
+        504,
+        "PAYMENT_TIMEOUT",
+        "The payment took too long, so your charge is being refunded",
+      ),
+    );
+  }
+  return failure(
+    notHeld(reservation.status, {
+      expired:
+        "The five minutes ran out during the payment, so your charge is being refunded",
+      cancelled:
+        "This reservation was cancelled during the payment, so your charge is being refunded",
+      confirmed:
+        "This reservation is already paid for, so your second charge is being refunded",
+    }),
+  );
 }
 
-/** Ends an attempt that is in progress. Returns false if it had already ended. */
+/**
+ * Ends an attempt that is in progress. Returns false if it had already ended.
+ * Unless its result is saved too, this lets its idempotency key be used again.
+ */
 async function finish(db: Knex, attemptId: string, state: AttemptState): Promise<boolean> {
   const changed = await db("payment_attempts")
     .where({ id: attemptId, state: "in_progress" })
