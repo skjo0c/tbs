@@ -11,7 +11,7 @@ import { z } from "zod";
 import type { Concerts } from "./concerts.ts";
 import { errorHandler, invalidRequest, unknownRouteHandler } from "./errors.ts";
 import type { Health } from "./health.ts";
-import { fingerprint } from "./idempotency.ts";
+import { fingerprintOf } from "./idempotency.ts";
 import { logRequests } from "./request-log.ts";
 import type { Payments } from "./payments.ts";
 import type { Reservations } from "./reservations.ts";
@@ -59,11 +59,11 @@ export function createApp({
 
   app.post("/reservations", async (req, res) => {
     const userId = parseUserId(req);
-    const key = parseIdempotencyKey(req);
+    const value = parseIdempotencyKey(req);
     const request = parseHoldRequest(req.body);
     const reservation = await reservations.hold(userId, request, {
-      key,
-      fingerprint: fingerprint(req.method, req.path, request),
+      value,
+      fingerprint: fingerprintOf(req.method, req.path, request),
     });
     res.status(201).json(reservation satisfies ReservationResponse);
   });

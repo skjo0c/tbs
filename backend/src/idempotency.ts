@@ -9,12 +9,12 @@ const KEY_LASTS_SECONDS = 24 * 60 * 60;
 /** Marks a request, so that sending it again repeats its result, not its work. */
 export interface IdempotencyKey {
   /** Chosen by the client. Two users can choose the same one. */
-  key: string;
+  value: string;
   /** Tells whether a later request with the key is the same one. */
   fingerprint: string;
 }
 
-export const fingerprint = (method: string, path: string, body: unknown) =>
+export const fingerprintOf = (method: string, path: string, body: unknown) =>
   createHash("sha256").update(JSON.stringify([method, path, body])).digest("hex");
 
 /** What a request came to, as it is saved. */
@@ -35,7 +35,7 @@ export async function once<T>(
   work: (trx: Knex.Transaction) => Promise<T>,
 ): Promise<T> {
   const result = await db.transaction(async (trx): Promise<Result<T>> => {
-    const row = { user_id: userId, key: key.key };
+    const row = { user_id: userId, key: key.value };
     if (!(await claimKey(trx, row, key.fingerprint))) {
       return savedResult<T>(trx, row, key.fingerprint);
     }
